@@ -446,10 +446,16 @@ bool shim_startup(const ShimConfig *config, bool create_settings_parent, const c
         shim_log("cannot load far texture colors settings");
         return false;
     }
+#ifdef __APPLE__
+    /* rr95data is a sealed resource inside the signed .app, even when
+     * the player selected a separate game directory. Keep this cache in memory. */
+    rr95_far_texture_colors_cache_in(NULL);
+#else
     char texture_cache_dir[MAX_PATH];
     if (!rr95_exe_path(texture_cache_dir, sizeof texture_cache_dir, "rr95data") ||
         under_data_directory(texture_cache_dir)) texture_cache_dir[0] = 0;
     rr95_far_texture_colors_cache_in(texture_cache_dir);
+#endif
     if (!rr95_building_end_faces_startup(g_shim.settings)) {
         shim_log("cannot load tiled building ends settings");
         return false;
