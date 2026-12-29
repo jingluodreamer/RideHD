@@ -1,0 +1,11 @@
+1 ICON "rr95.ico"
+#ifdef RR95_HD
+1 24 "rr95.manifest"
+#endif
+#include "rr95_version.rc"
+#include "MIXER.RC"
+#include "ROSTER.RC"
+#include "MESSAGE.RC"
+#include "HOSTENTRY.RC"
+102 ICON "ROADRASH.ICO"
+#include "STRINGS.RC"

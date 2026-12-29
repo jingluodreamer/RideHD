@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="512" height="512" viewBox="0 0 512 512" fill="white" fill-rule="evenodd">
+  <!-- The eight makes in the native showroom. Each row has a 12px gutter. -->
+  <defs>
+    <path id="A" d="M0 40L17 0H35L52 40H38L35 32H17L14 40ZM21 23H31L26 10Z"/>
+    <path id="B" d="M0 0H38L45 6V15L40 19L46 24V34L39 40H0ZM13 9V16H30L32 14V11L30 9ZM13 24V31H31L33 29V26L31 24Z"/>
+    <path id="C" d="M9 0H39L46 7V15H33V12L31 10H16L13 13V27L16 30H31L33 28V25H46V33L39 40H8L0 32V9Z"/>
+    <path id="D" d="M0 0H37L47 10V30L37 40H0ZM13 10V30H29L34 25V15L29 10Z"/>
+    <path id="E" d="M0 0H44V10H13V16H39V24H13V30H44V40H0Z"/>
+    <path id="G" d="M9 0H41L47 6V13H34L31 10H16L13 13V27L16 30H34V25H23V17H47V33L40 40H8L0 32V9Z"/>
+    <path id="I" d="M0 0H14V40H0Z"/>
+    <path id="K" d="M0 0H13V15H18L31 0H48L30 19L49 40H32L18 25H13V40H0Z"/>
+    <path id="L" d="M0 0H13V30H42V40H0Z"/>
+    <path id="M" d="M0 0H17L28 21L39 0H56V40H43V17L32 38H24L13 17V40H0Z"/>
+    <path id="N" d="M0 0H15L35 23V0H48V40H33L13 17V40H0Z"/>
+    <path id="O" d="M9 0H39L48 9V31L39 40H9L0 31V9ZM16 10L13 13V27L16 30H32L35 27V13L32 10Z"/>
+    <path id="P" d="M0 0H38L46 8V21L38 29H13V40H0ZM13 10V19H30L33 16V13L30 10Z"/>
+    <path id="R" d="M0 0H38L46 8V19L38 26L49 40H33L23 27H13V40H0ZM13 10V18H31L33 16V12L31 10Z"/>
+    <path id="S" d="M7 0H44V10H15L13 12V14L15 16H39L46 23V33L39 40H1V30H31L33 28V26L31 24H7L0 17V7Z"/>
+    <path id="T" d="M0 0H48V10H31V40H17V10H0Z"/>
+    <path id="Z" d="M0 0H46V10L21 30H46V40H0V30L25 10H0Z"/>
+    <path id="wing" d="M0 36L17 4H31L14 36ZM21 36L38 4H50L33 36Z"/>
+  </defs>
+  <g transform="translate(85 12) skewX(-14) scale(1.29 1)">
+    <use xlink:href="#B"/><use xlink:href="#A" x="48"/><use xlink:href="#N" x="103"/>
+    <use xlink:href="#Z" x="156"/><use xlink:href="#A" x="204"/><use xlink:href="#I" x="260"/>
+  </g>
+  <g transform="translate(72 76) skewX(-14) scale(1.13 1)">
+    <use xlink:href="#C"/><use xlink:href="#O" x="51"/><use xlink:href="#R" x="105"/>
+    <use xlink:href="#S" x="158"/><use xlink:href="#A" x="206"/><use xlink:href="#I" x="262"/><use xlink:href="#R" x="282"/>
+  </g>
+  <g transform="translate(71 140) skewX(-14) scale(.99 1)">
+    <use xlink:href="#K"/><use xlink:href="#A" x="49"/><use xlink:href="#M" x="105"/>
+    <use xlink:href="#I" x="167"/><use xlink:href="#K" x="187"/><use xlink:href="#A" x="236"/>
+    <use xlink:href="#Z" x="291"/><use xlink:href="#E" x="342"/>
+  </g>
+  <g transform="translate(66 204) skewX(-14) scale(.97 1)">
+    <use xlink:href="#K"/><use xlink:href="#I" x="53"/><use xlink:href="#L" x="73"/><use xlink:href="#L" x="120"/>
+    <use xlink:href="#E" x="167"/><use xlink:href="#R" x="216"/><use xlink:href="#R" x="286"/>
+    <use xlink:href="#A" x="336"/><use xlink:href="#T" x="386"/>
+  </g>
+  <g transform="translate(94 268) skewX(-14) scale(1.3 1)">
+    <use xlink:href="#P"/><use xlink:href="#E" x="51"/><use xlink:href="#R" x="100"/><use xlink:href="#R" x="153"/><use xlink:href="#O" x="206"/>
+  </g>
+  <g transform="translate(87 332) skewX(-14) scale(1.26 1)">
+    <use xlink:href="#D"/><use xlink:href="#I" x="52"/><use xlink:href="#A" x="70"/>
+    <use xlink:href="#B" x="126"/><use xlink:href="#L" x="177"/><use xlink:href="#O" x="224"/>
+  </g>
+  <g transform="translate(68 396) skewX(-14) scale(1.06 1)">
+    <use xlink:href="#S"/><use xlink:href="#T" x="51"/><use xlink:href="#I" x="103"/><use xlink:href="#L" x="122"/>
+    <use xlink:href="#E" x="169"/><use xlink:href="#T" x="218"/><use xlink:href="#T" x="270"/><use xlink:href="#O" x="322"/>
+  </g>
+  <g transform="translate(90 460) skewX(-14) scale(1.48 1)">
+    <use xlink:href="#wing"/><use xlink:href="#D" x="66"/><use xlink:href="#M" x="119"/><use xlink:href="#G" x="181"/>
+  </g>
+</svg>
