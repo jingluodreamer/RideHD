@@ -2,10 +2,13 @@
 # Run from an unpacked source tree on Apple Silicon. Leave any existing app intact.
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd -P)
-package=package.sh
-if [ "${1:-}" = "--hd" ]; then package=package-hd.sh; shift; fi
+if [ "${1:-}" = "--hd" ]; then
+  shift
+  if [ "${1:-}" = "-" ]; then shift; fi
+  exec sh "$root/mac/package-hd.sh" "$@"
+fi
 if [ "$#" -ne 2 ]; then
-  echo '用法  sh mac/build.sh [--hd] 游戏数据目录或- 新应用路径.app' >&2
+  echo '用法  sh mac/build.sh 游戏数据目录或- 新应用路径.app，或 sh mac/build.sh --hd 新应用路径.app [arm64|x86_64]' >&2
   exit 2
 fi
 test ! -e "$2" || { echo "输出路径已存在，请换一个应用名称。" >&2; exit 1; }
@@ -39,4 +42,4 @@ cmake -S "$root" -B "$work/game" -G Ninja \
   -DLIBLZMA_LIBRARY="$(xcrun --show-sdk-path)/usr/lib/liblzma.tbd" \
   -DPython3_EXECUTABLE="$(command -v python3)" -DRR95_FLUIDSYNTH=OFF -DBUILD_TESTING=OFF
 cmake --build "$work/game" --target rr95 --parallel "$jobs"
-sh "$root/mac/$package" "$work/game/bin/rr95" "$1" "$2"
+sh "$root/mac/package.sh" "$work/game/bin/rr95" "$1" "$2"

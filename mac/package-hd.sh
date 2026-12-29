@@ -3,16 +3,24 @@
 # out of the source tree and the final bundle.
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd -P)
-exe=$1
-data=$2
-destination=$3
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+    echo '用法  sh mac/package-hd.sh 新应用路径.app [arm64|x86_64]' >&2
+    exit 2
+fi
+destination=$1
+arch=arm64
+if [ "$#" -eq 2 ]; then arch=$2; fi
+case "$arch" in
+    arm64|x86_64) ;;
+    *) echo '请选择 arm64 或 x86_64。' >&2; exit 2 ;;
+esac
 if [ -e "$destination" ]; then echo "应用已存在，请指定新路径。" >&2; exit 1; fi
 godot=${GODOT:-"$HOME/Applications/Godot.app/Contents/MacOS/Godot"}
 if [ ! -x "$godot" ]; then godot=/Applications/Godot.app/Contents/MacOS/Godot; fi
 if [ ! -x "$godot" ]; then echo "请安装 Godot 4.8 或用 GODOT 指定程序路径。" >&2; exit 1; fi
 templates=${GODOT_MAC_TEMPLATE:-"$HOME/Library/Application Support/Godot/export_templates/4.8.stable/macos.zip"}
 if [ ! -f "$templates" ]; then echo "请安装 Godot 4.8 的 macOS 导出模板。" >&2; exit 1; fi
-work=$(mktemp -d "${TMPDIR:-/tmp}/rr95-hd.XXXXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/ridehd.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 export COPYFILE_DISABLE=1
 app="$work/RideHD.app"
@@ -31,38 +39,25 @@ checked_godot --import
 checked_godot --check-only --script res://main.gd
 checked_godot --export-pack macOS "$work/RideHD.pck"
 test -s "$work/RideHD.pck"
-sh "$root/mac/package.sh" "$exe" "$data" "$app"
 bin="$app/Contents/MacOS"
 assets="$app/Contents/Resources"
 plist="$app/Contents/Info.plist"
-unzip -p "$templates" macos_template.app/Contents/MacOS/godot_macos_release.arm64 > "$bin/RideHD"
+mkdir -p "$bin" "$assets"
+unzip -p "$templates" "macos_template.app/Contents/MacOS/godot_macos_release.$arch" > "$bin/RideHD"
+unzip -p "$templates" "macos_template.app/Contents/Resources/PrivacyInfo.xcprivacy" > "$assets/PrivacyInfo.xcprivacy"
 chmod 755 "$bin/RideHD"
-cp "$work/RideHD.pck" "$assets/"
-rsync -rt --exclude='._*' "$root/mac/film/RideFilm.mlpackage" "$assets/"
-cp "$root/mac/film/Real-ESRGAN-LICENSE.txt" "$assets/"
-# Prepare optional 2x native backgrounds from this installation's own .RRI
-# files. The same offline model handles 4x movie frames at run time.
-if [ "$data" != "-" ]; then
-    xcrun clang -arch arm64 -mmacosx-version-min=13.0 -O2 -fobjc-arc \
-        "$root/src/hd/frame_model.m" "$root/mac/film/menu_art.m" \
-        -framework Foundation -framework CoreML -framework CoreVideo -framework CoreGraphics \
-        -framework ImageIO -framework Accelerate -o "$work/prepare-art"
-    if "$work/prepare-art" "$assets/RideFilm.mlpackage" "$assets/IMAGES" "$work/illustrations"; then
-        rsync -rt --ignore-existing "$work/illustrations/" "$assets/rr95data/IMAGES/"
-    else
-        echo '插画增强未完成，保留原始菜单图。' >&2
-    fi
-fi
-cp "$root/mac/GODOT_LICENSE.txt" "$root/mac/GODOT_COPYRIGHT.txt" "$assets/"
-/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier local.rr95.classic.fork.hd.arm64" "$plist"
+cp "$work/RideHD.pck" "$root/mac/Ride.icns" "$root/mac/GODOT_LICENSE.txt" "$root/mac/GODOT_COPYRIGHT.txt" "$assets/"
+cp "$root/LICENSE" "$assets/AGPL-3.0.txt"
+cp "$root/godot/fonts/OFL.txt" "$assets/RideSans-OFL.txt"
+cp "$root/mac/Info.plist" "$plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier io.github.jingluodreamer.ridehd" "$plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable RideHD" "$plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion 2" "$plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 2.0.0" "$plist"
+/usr/libexec/PlistBuddy -c "Set :NSHumanReadableCopyright RideHD · AGPL-3.0 · https://github.com/jingluodreamer/RideHD/tree/v2.0.0" "$plist"
 for field in CFBundleName CFBundleDisplayName; do
-    /usr/libexec/PlistBuddy -c "Set :$field 暴力摩托高清版" "$plist"
+    /usr/libexec/PlistBuddy -c "Set :$field 疾风公路 · RideHD" "$plist"
 done
-# Keep both the auxiliary executable and the outer bundle valid after copying.
-codesign --force --sign - "$bin/rr95"
 codesign --force --sign - "$app"
-codesign --verify --strict --deep "$app"
-ditto --norsrc --noextattr --noqtn "$app" "$destination"
-codesign --verify --strict --deep "$destination"
-printf '已生成 %s\n' "$destination"
+codesign --verify --deep --strict "$app"
+ditto --norsrc --noextattr "$app" "$destination"

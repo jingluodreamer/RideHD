@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a Windows x64 release with the standalone sprint and no original game data."""
+"""Build a Windows x64 release of RideHD directly from Godot."""
 
 import argparse
 import json
@@ -36,10 +36,8 @@ def export_hd(godot, template, work, player):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="New .zip path")
-    parser.add_argument("--bin", type=Path, default=ROOT / "build/x64/release/bin")
     parser.add_argument("--godot", default="godot", help="Godot 4.8 editor executable")
     parser.add_argument("--template", type=Path, help="Optional windows_release_x86_64.exe template")
-    parser.add_argument("--runtime-licenses", type=Path, help="Toolchain license directory")
     args = parser.parse_args()
     if args.output.exists():
         parser.error(f"Output already exists: {args.output}")
@@ -48,18 +46,11 @@ def main():
         player = work / "RideHD"
         licenses = player / "licenses"
         licenses.mkdir(parents=True)
-        shutil.copyfile(args.bin / "rr95.exe", player / "RideClassic.exe")
-        shutil.copyfile(args.bin / "SDL3.dll", player / "SDL3.dll")
         export_hd(args.godot, args.template, work, player)
-        shutil.copytree(ROOT / "assets/rr95data", player / "rr95data", ignore=IGNORE)
-        for name in ("GODOT_LICENSE.txt", "GODOT_COPYRIGHT.txt", "SDL-LICENSE.txt"):
+        for name in ("GODOT_LICENSE.txt", "GODOT_COPYRIGHT.txt"):
             shutil.copyfile(ROOT / "mac" / name, licenses / name)
-        shutil.copyfile(ROOT / "LICENSE", licenses / "rr95.txt")
-        shutil.copyfile(ROOT / "src/game/jpeg/README", licenses / "IJG.txt")
-        for name in ("LICENSE.txt", "NOTICE.txt"):
-            shutil.copyfile(ROOT / "third_party/dr_mp3" / name, licenses / ("dr_mp3-" + name))
-        if args.runtime_licenses:
-            shutil.copytree(args.runtime_licenses, licenses / "runtime", ignore=IGNORE)
+        shutil.copyfile(ROOT / "LICENSE", licenses / "AGPL-3.0.txt")
+        shutil.copyfile(ROOT / "godot/fonts/OFL.txt", licenses / "RideSans-OFL.txt")
         guide = (ROOT / "assets/release/Windows操作说明.txt").read_text(encoding="utf-8")
         (player / "操作说明.txt").write_text(guide, encoding="utf-8-sig", newline="\r\n")
         with zipfile.ZipFile(args.output, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as package:

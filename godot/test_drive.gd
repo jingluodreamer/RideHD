@@ -1,85 +1,131 @@
 extends RefCounted
-## Command-line regression checks reuse rr95's own event queue and clock.
-## Never run timed input or captures against the player's normal save path.
-var arguments := PackedStringArray()
-var folder := ""
-var times := PackedInt32Array()
-var next := 0
-var start := 0
-var last_screen := -999
-var last_mode := -1
-var last_tick := 0
-var sprint_started := false
+var host: Node
+var folder: String
+var failures := 0
 
-func prepare() -> bool:
-	var root := OS.get_environment("XDG_DATA_HOME")
-	var cmd := OS.get_cmdline_user_args()
-	if not root.is_absolute_path() or not cmd.has("--quit-after-ms") or not cmd.has("--test-drive"):
-		return false
-	folder = root.path_join("captures")
-	var i := 0
-	while i < cmd.size():
-		var opt := cmd[i]
-		i += 1
-		match opt:
-			"--test-drive":
-				continue
-			"--autopilot","--autopilot-left","--no-cops":
-				arguments.append(opt)
-			"--press","--hold","--race-speed","--quit-after-ms":
-				if i >= cmd.size():
-					return false
-				arguments.append(opt)
-				arguments.append(cmd[i])
-				i += 1
-			"--frames":
-				if i >= cmd.size():
-					return false
-				for v in cmd[i].split(",",false):
-					times.append(int(v))
-				times.sort()
-				i += 1
-			_:
-				return false
-	if times.size() and DirAccess.make_dir_recursive_absolute(folder) != OK:
-		return false
-	start = Time.get_ticks_msec()
-	return true
+func check(ok: bool, label: String) -> void:
+	if not ok:
+		failures += 1
+		push_error("Test failed: "+label)
+	else:
+		print("OK ",label)
 
-func update(screen: int, game: Node3D, viewport: Viewport) -> void:
-	var now := Time.get_ticks_msec()-start
-	if last_tick and now-last_tick > 100:
-		print("HD gap=",now-last_tick," ms at ",now," screen=",last_screen)
-	last_tick = now
-	var mode: int = game.player.mode if game.player and screen==-1 else -1
-	if last_screen!=screen or mode!=last_mode:
-		print("HD t=",now," screen=",screen," mode=",mode)
-		last_screen = screen
-		last_mode = mode
-	if next>=times.size() or now<times[next]:
+func key(code: Key, down := true) -> void:
+	var e := InputEventKey.new()
+	e.keycode = code
+	e.physical_keycode = code
+	e.pressed = down
+	Input.parse_input_event(e)
+	Input.flush_buffered_events()
+
+func tap(code: Key) -> void:
+	key(code)
+	key(code,false)
+
+func snap(label: String) -> void:
+	for i in 3:
+		await host.get_tree().process_frame
+	RenderingServer.force_draw(false)
+	var image := host.get_viewport().get_texture().get_image()
+	check(image.save_png(folder.path_join(label+".png"))==OK,label)
+
+func run(node: Node, directory: String) -> void:
+	host = node
+	folder = directory
+	var ui = host.ui
+	await snap("home")
+	tap(KEY_ENTER)
+	tap(KEY_DOWN)
+	tap(KEY_ENTER)
+	check(ui.page=="tracks" and ui.route()==5,"classic regions")
+	await snap("regions")
+	tap(KEY_UP)
+	check(ui.route()==9,"coast")
+	tap(KEY_ENTER)
+	await snap("grid")
+	key(KEY_W)
+	var r = host.race
+	while r.elapsed<1.1:
+		await host.get_tree().process_frame
+	check(r.hero.v>0.,"accelerate")
+	tap(KEY_J)
+	check(r.hero.swing>0.,"punch")
+	key(KEY_W,false)
+	tap(KEY_ESCAPE)
+	await snap("pause")
+	check(r.paused,"pause")
+	tap(KEY_ESCAPE)
+	check(not r.paused,"resume")
+	key(KEY_W)
+	while r.elapsed<5.1:
+		await host.get_tree().process_frame
+	await snap("coast")
+	key(KEY_W,false)
+	tap(KEY_ESCAPE)
+	tap(KEY_BACKSPACE)
+	tap(KEY_ESCAPE)
+	tap(KEY_ESCAPE)
+	tap(KEY_DOWN)
+	tap(KEY_ENTER)
+	check(ui.page=="career","career")
+	await snap("season")
+	tap(KEY_ENTER)
+	r = host.race
+	key(KEY_W)
+	while r.elapsed<.1:
+		await host.get_tree().process_frame
+	r.hero.z = r.length_m*.25
+	r.hero.v = 48.
+	await snap("pursuit")
+	key(KEY_W,false)
+	key(KEY_S)
+	while r.outcome=="" and r.elapsed<12.:
+		await host.get_tree().process_frame
+	key(KEY_S,false)
+	check(r.outcome=="caught","arrest")
+	await snap("arrest")
+	if r.outcome=="":
+		host.get_tree().quit(1)
 		return
-	var path := folder.path_join("%05d.png"%times[next])
-	next += 1
-	await RenderingServer.frame_post_draw
-	if not is_instance_valid(viewport):
-		return
-	var image := viewport.get_texture().get_image()
-	if image:
-		var error := image.save_png(path)
-		print("HD frame=",now," fps=",Engine.get_frames_per_second()," size=",image.get_size()," result=",error)
-
-# Exercise the exported launcher without an installation or external inputs.
-func update_launcher(screen: int, game: Node3D, viewport: Viewport) -> bool:
-	var now := Time.get_ticks_msec()-start
-	if not sprint_started and arguments.has("--autopilot") and now>=2000:
-		sprint_started = true
-		for key: int in [KEY_ENTER,KEY_W]:
-			var event := InputEventKey.new()
-			event.physical_keycode = key
-			event.keycode = key
-			event.pressed = true
-			Input.parse_input_event(event)
-	if now>=int(arguments[arguments.find("--quit-after-ms")+1]):
-		return true
-	update(screen,game,viewport)
-	return false
+	tap(KEY_ENTER)
+	await snap("penalty")
+	tap(KEY_ENTER)
+	r = host.race
+	r.tick = 180
+	r.hero.z = r.length_m-2.
+	r.hero.v = 38.
+	while ui.page=="race":
+		await host.get_tree().process_frame
+	check(ui.page=="result" and host.profile.next_stage()==1,"result")
+	await snap("result")
+	tap(KEY_ENTER)
+	check(host.race.track==1,"next race")
+	host.race.hero.z = 620.
+	host.race.hero.v = 42.
+	host.race.tick = 181
+	await snap("mountain")
+	tap(KEY_ESCAPE)
+	tap(KEY_BACKSPACE)
+	tap(KEY_ESCAPE)
+	tap(KEY_DOWN)
+	tap(KEY_ENTER)
+	check(ui.page=="shop","garage")
+	tap(KEY_DOWN)
+	tap(KEY_ENTER)
+	await snap("shop")
+	tap(KEY_UP)
+	tap(KEY_UP)
+	tap(KEY_UP)
+	tap(KEY_ENTER)
+	await snap("tune")
+	tap(KEY_ENTER)
+	check(host.profile.garage[1][0]==1 and not host.profile.save_error,"save upgrade")
+	tap(KEY_ESCAPE)
+	tap(KEY_ESCAPE)
+	tap(KEY_DOWN)
+	tap(KEY_ENTER)
+	await snap("options")
+	tap(KEY_LEFT)
+	tap(KEY_ESCAPE)
+	print("RideHD test complete, failures = ",failures)
+	host.get_tree().quit(int(failures>0))

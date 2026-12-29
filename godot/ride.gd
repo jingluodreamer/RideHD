@@ -13,7 +13,7 @@ const Horizon := preload("res://course/horizon.gd")
 const Racer := preload("res://racer.gd")
 const Core := preload("res://core.gd")
 const Arrest := preload("res://rider/arrest.gd")
-const BUSTED := 4 # RACER_OUTCOME_BUSTED in RACERFLOW.H
+const BUSTED := 4
 var arrest: Arrest
 var road := Road.new()
 var sky := Light.new()
@@ -27,10 +27,6 @@ var riders: Dictionary[int,Racer] = {}
 var traffic := {}
 var player: Racer
 var course := -1
-var rival_name := ""
-var rival_health := 0.
-var message := ""
-var imperial := false
 var boosting := false
 var data := PackedInt32Array()
 var mounted := false
@@ -69,7 +65,7 @@ func _select(index: int) -> void:
 		arrest.queue_free()
 		arrest = null
 		sky.camera.attributes = null
-	# Native slots are reused between races. Retire their poses, skid marks
+	# Racer slots are reused between races. Retire their poses, skid marks
 	# and vehicle transforms together, keeping the shared model caches.
 	for collection in [riders,traffic]:
 		for actor: Node3D in collection.values():
@@ -97,20 +93,8 @@ func _select(index: int) -> void:
 	_camera_roll = 0.
 	clock = 0.
 
-func receive(packet: PackedByteArray) -> void:
-	var words := packet.to_int32_array()
-	if words.size() < Core.HEADER or words[0] != 2 or words[20] < 1:
-		return
+func receive(words: PackedInt32Array) -> void:
 	var start := Core.HEADER + words[20]*Core.BIKE + words[21]*Core.OBJECT
-	var end := start+words[22]*Core.TILE
-	if words.size() != end and words.size() != end+76:
-		return
-	if words.size()==end+76:
-		rival_health = clampf(words[end]/31.,0.,1.)
-		imperial = words[end+1]==2
-		var text_start := end*4+8
-		rival_name = packet.slice(text_start,text_start+40).get_string_from_utf8().strip_edges()
-		message = packet.slice(text_start+40).get_string_from_utf8().strip_edges()
 	if course != words[2] or menu or _serial>words[1] or (arrest and words[6]!=BUSTED):
 		_select(words[2])
 	if exhibition:
