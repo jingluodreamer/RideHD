@@ -15,6 +15,7 @@ var colors := PackedColorArray()
 var attributes := PackedVector2Array()
 var edges := PackedVector2Array()
 var indices := PackedInt32Array()
+var lods := {}
 
 
 func append_to(mesh: ArrayMesh, material: Material) -> void:
@@ -29,7 +30,7 @@ func append_to(mesh: ArrayMesh, material: Material) -> void:
 	if not edges.is_empty():
 		arrays[Mesh.ARRAY_TEX_UV2] = edges
 	arrays[Mesh.ARRAY_INDEX] = indices
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], lods)
 	mesh.surface_set_material(mesh.get_surface_count() - 1, material)
 
 

@@ -1,6 +1,7 @@
 extends Node3D
 ## Keep the skyline compass-aligned and beyond the 72-section road window.
 ## The mesh follows the rider, so the distant texture uses mountain coordinates.
+const Tour := preload("res://tour.gd")
 const Rock := preload("res://scenery/cliff_side_diff_2k.jpg")
 const Grass := preload("res://surfaces/withered_grass_diff_2k.jpg")
 const Shale := preload("hills.gdshader")
@@ -42,10 +43,41 @@ func _grid() -> void:
 		_indices[n+4] = k+SIDES
 		_indices[n+5] = k
 
-func select(course: int) -> void:
+func select(course: int, route := -1) -> void:
 	_material.set_shader_parameter("valley",Color(VALLEYS[course]))
 	_material.set_shader_parameter("summit",Color(SUMMITS[course]))
 	_material.set_shader_parameter("air",Color(AIR[course]))
+	_material.set_shader_parameter("snow",route==Tour.ALPS)
+	_material.set_shader_parameter("mist",route==Tour.ZHANGJIAJIE)
+	if route in [Tour.TOKYO,Tour.SHANGHAI]:
+		_material.set_shader_parameter("air",Color("203968"))
+	elif route==Tour.VEGAS:
+		_material.set_shader_parameter("air",Color("a66478"))
+	elif route==Tour.ALPS:
+		_material.set_shader_parameter("air",Color("c3dbef"))
+	elif route in [Tour.MOROCCO,Tour.DUNHUANG]:
+		_material.set_shader_parameter("air",Color("df9b70"))
+		_material.set_shader_parameter("valley",Color("dd8146"))
+		_material.set_shader_parameter("summit",Color("bb6243"))
+	if route==Tour.LONDON:
+		_material.set_shader_parameter("air",Color("79889c"))
+	elif route==Tour.DUBAI:
+		_material.set_shader_parameter("air",Color("efc699"))
+		_material.set_shader_parameter("valley",Color("e5b06e"))
+	elif route==Tour.ICELAND:
+		_material.set_shader_parameter("air",Color("204271"))
+		_material.set_shader_parameter("valley",Color("26395a"))
+		_material.set_shader_parameter("summit",Color("7384a5"))
+	elif route==Tour.KYOTO:
+		_material.set_shader_parameter("air",Color("ebc195"))
+		_material.set_shader_parameter("valley",Color("923f21"))
+	elif route==Tour.RIO:
+		_material.set_shader_parameter("air",Color("90cfd6"))
+	elif route==Tour.DUNHUANG:
+		_material.set_shader_parameter("valley",Color("e1a568"))
+		_material.set_shader_parameter("summit",Color("c48263"))
+	elif route==Tour.ZHANGJIAJIE:
+		_material.set_shader_parameter("air",Color("92aaa1"))
 	if _ranges.has(course):
 		_ridge.mesh = _ranges[course]
 		return

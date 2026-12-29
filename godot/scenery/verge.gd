@@ -90,7 +90,7 @@ func sightline(eye: Vector3, focus: Vector3, active: bool) -> void:
 func rebuild(road: Node3D) -> void:
 	var terrain := road as Road
 	var active := {}
-	if terrain.course==2 or terrain.course==3:
+	if visible and (terrain.course==2 or terrain.course==3):
 		for i in range(2,terrain.tiles.size()-3):
 			if not _open(terrain,i):
 				continue

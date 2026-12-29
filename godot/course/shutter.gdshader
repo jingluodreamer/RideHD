@@ -14,14 +14,16 @@ void fragment() {
 	vec2 uv = SCREEN_UV;
 	vec2 p = uv - vec2(.5,.57);
 	float edge = smoothstep(.14,.52,length(p * vec2(1.,.74)));
+	if (edge < .02) discard;
 	float z = textureLod(scene_z,uv,0.).r;
+	if (z < .001 || z > .075) discard;
 	vec4 view = INV_PROJECTION_MATRIX*vec4(uv*2.-1.,z,1.);
 	vec4 projected = PROJECTION_MATRIX*vec4(view.xyz+travel*view.w,view.w);
 	vec2 offset = .5*projected.xy/projected.w+.5-uv;
 	vec2 span = offset * VIEWPORT_SIZE;
 	float pixels = length(span);
 	float limit = min(pixels,VIEWPORT_SIZE.y*.009)*edge;
-	if (limit < .55 || z < .001 || z > .075) discard;
+	if (limit < .55) discard;
 	vec2 step_uv = offset * (limit/max(.001,pixels)) * .25;
 	vec3 rgb = textureLod(scene,uv,0.).rgb*1.4;
 	float total = 1.4;

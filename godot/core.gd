@@ -5,6 +5,7 @@ const Tour := preload("tour.gd")
 const Road := preload("course/road.gd")
 const Racer := preload("racer.gd")
 const HEADER := 24
+const GHOST := -2
 const BIKE := 40
 const OBJECT := 12
 const TILE := 40
@@ -13,13 +14,15 @@ const SCALE := 256./Road.STEP
 var _strips := PackedInt32Array()
 var _first := -10000
 var _route := -1
+var _length := -1
 
 func _tiles(r: Race) -> void:
 	var first := floori(r.hero.z/Road.STEP)-12
-	if first==_first and _route==r.track:
+	if first>=_first and first<_first+3 and _route==r.track and _length==r.length_m:
 		return
 	_first = first
 	_route = r.track
+	_length = r.length_m
 	_strips.resize(SECTIONS*TILE)
 	_strips.fill(0)
 	var half := roundi(r.width/Road.LATERAL)
@@ -36,24 +39,32 @@ func _tiles(r: Race) -> void:
 		_strips[p+8] = half+130
 		_strips[p+11] = 0 if r.course==0 else 1
 		_strips[p+18] = 1
-		if m<60. or m>r.length_m-63. or r.track==Tour.SPRINT:
+		if not Tour.has_roadside(r.track,n,r.length_m):
 			continue
-		if r.course==0 and n%(42+r.track)<4:
+		# The first Vegas crossing follows the wheel plaza. Include it in
+		# the starting grid to prepare the junction shaders before launch.
+		if (r.track==Tour.VEGAS and (n%78<4 or (n>=39 and n<43))) or (r.course==0 and r.track<Tour.WORLD and n%(42+r.track)<4):
 			_strips[p+13] = 1
 			_strips[p+14] = 32
-		elif r.course==1 and (n+13*r.track)%162>=134:
+		elif Tour.tunnel(r.track,n):
 			_strips[p+11] = 3
-			_strips[p+7] = -333
-			_strips[p+8] = 333
-		elif r.course!=0 and n%76>46:
-			_strips[p+13] = 5
-			_strips[p+15] = 1 if r.course==4 or _strips[p+1]>0 else 2
-			_strips[p+16] = 70
+			_strips[p+7] = -Tour.TUNNEL_HALF
+			_strips[p+8] = Tour.TUNNEL_HALF
+		else:
+			var rail := Tour.rail(r.track,n,r.length_m)
+			if rail:
+				_strips[p+13] = 5
+				_strips[p+15] = rail
+				_strips[p+7] = -half-Tour.RAIL_OFFSET
+				_strips[p+8] = half+Tour.RAIL_OFFSET
 
 func _bike(w: PackedInt32Array, r: Race, i: int) -> void:
 	var a := r.grid[i]
 	var p := HEADER+i*BIKE
-	var z := Road.TRACK_START+roundi(a.z*SCALE)
+	var alpha := r.blend()
+	var pos := a.previous.lerp(Vector2(a.x,a.z),alpha)
+	var bank := lerpf(a.previous_bank,a.bank,alpha)
+	var z := Road.TRACK_START+roundi(pos.y*SCALE)
 	var gear := mini(5,int(a.v/10.))
 	var action := 8 if a.v<.5 else 0
 	if a.fall>0.:
@@ -68,7 +79,11 @@ func _bike(w: PackedInt32Array, r: Race, i: int) -> void:
 		w[p+22] = z
 		if a.swing>0.:
 			action = a.action
-			w[p+27] = int((.42-a.swing)*7.)
+			var duration: float = Race.SWING_TICKS[(a.action-22)/2]*Race.DT
+			var phase := clampf(1.-(a.swing+Race.DT*(1.-alpha))/duration,0.,1.)
+			w[p+27] = int(phase*3.)
+			w[p+28] = 1+roundi(phase*10000.)
+			w[p+33] = 1+a.target
 		elif a.stagger>0.:
 			action = 9
 	w[p] = i
@@ -76,11 +91,11 @@ func _bike(w: PackedInt32Array, r: Race, i: int) -> void:
 	w[p+2] = int(i==r.count)
 	w[p+3] = Tour.MODELS[r.model] if i==0 else (15 if i==r.count else (i*2+1)%15)
 	w[p+4] = z
-	w[p+5] = roundi(a.x*256./Road.LATERAL)
+	w[p+5] = roundi(pos.x*256./Road.LATERAL)
 	w[p+7] = roundi(a.v/Racer.SPEED)
-	w[p+8] = roundi(a.bank*100.)
+	w[p+8] = roundi(bank*100.)
 	w[p+9] = 100
-	w[p+10] = roundi(a.bank*.76/Racer.ANGLE)
+	w[p+10] = roundi(bank*.76/Racer.ANGLE)
 	w[p+11] = roundi(r.steer*.09/Racer.ANGLE) if i==0 else 0
 	w[p+13] = -int(i==0 and r.braking)
 	w[p+14] = -1
@@ -89,6 +104,7 @@ func _bike(w: PackedInt32Array, r: Race, i: int) -> void:
 	w[p+18] = roundi(r.durability) if i==0 else 100
 	w[p+19] = 100
 	w[p+20] = 32 if i==0 and r.boosting else 0
+	w[p+25] = int(signf(a.x)) if a.rail_time>.19 else 0
 	w[p+21] = 70 if i==0 and r.braking and a.v>25. else 0
 	w[p+23] = w[p+5]
 	w[p+26] = action
@@ -98,9 +114,26 @@ func _bike(w: PackedInt32Array, r: Race, i: int) -> void:
 	w[p+32] = i
 	w[p+37] = maxi(0,w[12]-z)
 
+# This packet is display-only. Reserve a negative slot so neither
+# pursuit, attacks nor race positions can ever address the ghost.
+func _ghost(w: PackedInt32Array, r: Race, p: int) -> void:
+	var trial := r.trial
+	w[p] = GHOST
+	w[p+3] = Tour.MODELS[trial.model]
+	w[p+4] = Road.TRACK_START+roundi(trial.position.y*SCALE)
+	w[p+5] = roundi(trial.position.x*256./Road.LATERAL)
+	w[p+7] = roundi(trial.speed/Racer.SPEED)
+	w[p+8] = roundi(trial.lean*100.)
+	w[p+9] = 100
+	w[p+10] = roundi(trial.lean*.76/Racer.ANGLE)
+	w[p+15] = mini(5,int(trial.speed/10.))
+	w[p+32] = trial.model
+
 func frame(r: Race) -> PackedInt32Array:
 	_tiles(r)
-	var bikes := r.count+int(r.chase)
+	var racers := r.count+int(r.chase)
+	var ghost := r.trial!=null and r.trial.visible and r.outcome=="" and r.trial.position.y-r.hero.z<160. and r.trial.position.y>=r.hero.z-5.
+	var bikes := racers+int(ghost)
 	var w := PackedInt32Array()
 	var starter := r.elapsed<.7
 	w.resize(HEADER+bikes*BIKE+(r.cars.size()+int(starter))*OBJECT)
@@ -119,15 +152,19 @@ func frame(r: Race) -> PackedInt32Array:
 	w[20] = bikes
 	w[21] = r.cars.size()+int(starter)
 	w[22] = SECTIONS
-	for i in bikes:
+	w[23] = r.track
+	for i in racers:
 		_bike(w,r,i)
+	if ghost:
+		_ghost(w,r,HEADER+racers*BIKE)
 	var p := HEADER+bikes*BIKE
 	for car in r.cars:
 		w[p] = 16
 		w[p+1] = car.id
-		w[p+2] = (car.id*3+r.track)%5
+		w[p+2] = car.art
 		w[p+3] = 2 if car.v<0. else 0
-		w[p+5] = Road.TRACK_START+roundi(car.z*SCALE)
+		w[p+4] = int(car.contact>0.)
+		w[p+5] = Road.TRACK_START+roundi(lerpf(car.previous_z,car.z,r.blend())*SCALE)
 		w[p+6] = roundi(car.x*256./Road.LATERAL)
 		w[p+8] = 8388608 if car.v<0. else 0
 		w[p+9] = roundi(absf(car.v)/Racer.SPEED)

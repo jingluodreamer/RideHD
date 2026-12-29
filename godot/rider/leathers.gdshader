@@ -3,6 +3,7 @@ render_mode diffuse_burley, specular_schlick_ggx;
 #include "res://racing_numbers.gdshaderinc"
 
 uniform vec3 paint : source_color = vec3(0.87, 0.055, 0.03);
+uniform bool night;
 uniform int style = 0;
 uniform int character = 0;
 const int HERO = 0;
@@ -474,6 +475,10 @@ void fragment() {
 	float pavement = 1.-smoothstep(-.18,.08,ray.y);
 	RADIANCE = vec4(part == 3 ? vec3(.18,.21,.24) : vec3(.088,.078,.07),gloss*pavement*.88);
 	ALBEDO = color*UV2.y;
+	if (night) {
+		float rim_light = 1.-clamp(dot(NORMAL, VIEW),0.,1.);
+		EMISSION = ALBEDO*.122 + vec3(.046,.096,.177)*rim_light*rim_light;
+	}
 	ROUGHNESS = clamp(rough,.055,.90);
 	CLEARCOAT = lacquer;
 	CLEARCOAT_ROUGHNESS = top_rough;

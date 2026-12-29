@@ -129,7 +129,9 @@ func pose(delta: float, state: Dictionary) -> void:
 		var camera := get_viewport().get_camera_3d()
 		if camera:
 			var d2 := camera.global_position.distance_squared_to(global_position)
-			var near := d2 < (324.0 if _close else 225.0)
+			# Keep the folded leather and articulated gloves on passing
+			# riders. Farther up the field the same rig needs only the suit.
+			var near := d2 < (121. if _close else 81.)
 			if near != _close:
 				_close = near
 				_model.mesh = _suit_mesh(near)
@@ -439,6 +441,10 @@ func _ride(dt: float, t: float, speed: float, lean: float, brake: float, tuck: f
 		var max_height := .783 + .389 * smoothstep(.085, .45, step)
 		hip -= _floor_up * maxf(0., hip.dot(_floor_up) - _floor_height - max_height)
 	hip.x += s * .082 * track - .041 * hit_side
+	if backhand and attack==2:
+		# Follow the elbow across the bike without stretching the arm.
+		twist -= s*.38*track
+		hip.x += s*.028*track
 	hip.y += .028 * hit + .018 * victory
 	var pelvic_rotation := Basis.from_euler(Vector3(-.13 - .1 * tuck, twist * .22 - .06 * hang,
 			-.09 * lean - s * (.12 * mount - .17 * lift)))

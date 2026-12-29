@@ -5,6 +5,7 @@ const UP := Vector3.UP
 const GOLDEN_ANGLE := 2.39996323
 var wood: Geometry
 var canopy := Geometry.new()
+var silhouette := Geometry.new()
 var random := RandomNumberGenerator.new()
 
 
@@ -16,6 +17,10 @@ func build(kind: String, variant: int, solid: Geometry) -> Geometry:
 		"pine": pine(variant)
 		"palm": palm(variant)
 		"bush": bush(variant)
+	# The leaf shader fades supplementary sprays by 54 m. Beyond
+	# that, select only the surviving quads before the vertex stage.
+	if not silhouette.indices.is_empty():
+		canopy.lods[.09] = silhouette.indices
 	return canopy
 
 
@@ -58,6 +63,8 @@ func spray(tile: int, base: Vector3, tip: Vector3, half: Vector3, tint: Color,
 	canopy.point(tip+upper,(n+across*high_width).normalized(),tint,uv+Vector2(.5-h,0.),mask)
 	canopy.point(tip-upper,(n-across*high_width).normalized(),tint,uv+Vector2(h,0.),mask)
 	canopy.join(start,start+1,start+2,start+3)
+	if not detail:
+		silhouette.join(start,start+1,start+2,start+3)
 
 
 func oak(v: int) -> void:

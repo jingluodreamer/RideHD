@@ -22,6 +22,7 @@ func _init() -> void:
 	var letters := SystemFont.new()
 	letters.font_names = PackedStringArray(["PingFang SC","Microsoft YaHei UI","Microsoft YaHei","Hiragino Sans GB","Heiti SC","Noto Sans CJK SC","SimHei"])
 	letters.font_weight = 900
+	letters.fallbacks = [preload("res://fonts/RideSans.ttf")]
 	var caption := Label3D.new()
 	caption.font = letters
 	caption.text = "终 点"

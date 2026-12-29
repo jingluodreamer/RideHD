@@ -113,7 +113,7 @@ func _emit(dt: float, state: Dictionary, speed: float, dust: float, smoke: float
 		v += forward*speed*_random.randf_range(-.15,.46)
 		_spawn(GRIT,p,v,up,_random.randf_range(.23,.48),_random.randf_range(.008,.026),.85)
 	for j in count.z:
-		var side := float(state.get("side",signf(lean)))
+		var side := float(state.rail) if state.get("rail",0) else float(state.get("side",signf(lean)))
 		var f := (j+.5)/count.z
 		var p := _contact.lerp(rear,f)+right*(.53*side)+forward*_random.randf_range(-.02,.31)
 		var v := right*_random.randf_range(-4.3,4.3)+up*_random.randf_range(.17,2.85)
@@ -192,6 +192,8 @@ func pose(delta: float, state: Dictionary) -> void:
 	var smoke := moving*smoothstep(.08,.91,lockup) if not dirt and mode==0 else 0.
 	var fall := smoothstep(.21,.51,state.get("phase",0.)) if mode==1 else (1. if mode==2 else 0.)
 	var scrape := moving*maxf(fall,.65*float(state.get("hit",0.))) if not dirt else 0.
+	if state.get("rail",false):
+		scrape = maxf(scrape,moving*.36)
 	var active := maxf(dust,maxf(smoke,scrape)) > .025
 	if not active and not _live:
 		return

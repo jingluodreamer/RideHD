@@ -6,6 +6,7 @@ const RATE := 22050
 var clips := {}
 var motor: AudioStreamPlayer
 var wind: AudioStreamPlayer
+var passing: AudioStreamPlayer
 var siren: AudioStreamPlayer
 var boost: AudioStreamPlayer
 var effects: Array[AudioStreamPlayer] = []
@@ -62,6 +63,8 @@ func _ready() -> void:
 	motor = _prepare("motor",1.,true)
 	siren = _prepare("siren",1.,true)
 	wind = _prepare("wind",1.,true)
+	passing = _player()
+	passing.stream = wind.stream
 	boost = _prepare("boost",1.,true)
 	var durations := {"count":.23,"go":.48,"warning":.35,"hit":.21,"escape":.18,
 		"crash":.72,"click":.07,"select":.12,"swing":.15}
@@ -69,6 +72,10 @@ func _ready() -> void:
 		_prepare(key,durations[key])
 	for i in 4:
 		effects.append(_player())
+
+func stop_all() -> void:
+	for player: AudioStreamPlayer in get_children():
+		player.stop()
 
 func play(key: String) -> void:
 	if not clips.has(key):
@@ -79,22 +86,52 @@ func play(key: String) -> void:
 	player.volume_db = -9. if key in ["hit","crash"] else -6.
 	player.play()
 
-func _loop(player: AudioStreamPlayer, active: bool, db: float) -> void:
-	player.volume_db = db
-	if active and not player.playing:
+func _loop(player: AudioStreamPlayer, active: bool, db: float, dt: float) -> void:
+	if not active and not player.playing:
+		return
+	if not player.playing:
+		player.volume_db = -60.
 		player.play()
-	elif not active and player.playing:
+	var goal := db if active else -60.
+	player.volume_db = lerpf(player.volume_db,goal,1.-exp(-dt*36.))
+	if not active and player.volume_db< -59.:
 		player.stop()
 
-func update(r: Race) -> void:
+func _pass(r: Race, dt: float) -> void:
+	var loudest := 0.
+	var pitch := 1.
+	for car in r.cars:
+		var dz := car.z-r.hero.z
+		if absf(dz)>29.:
+			continue
+		var closing := r.hero.v-car.v
+		var separation := absf(r.hero.x-car.x)
+		var gain := smoothstep(11.,63.,absf(closing))*(1.-smoothstep(1.1,9.,separation))
+		gain *= 1.-smoothstep(1.,29.,absf(dz))
+		if gain>loudest:
+			loudest = gain
+			pitch = 1.31+clampf(closing/165.,-.52,.52)*tanh(dz*.21)
+	passing.pitch_scale = pitch
+	_loop(passing,loudest>.02,lerpf(-40.,-14.,loudest),dt)
+
+func update(r: Race, dt := 1./60.) -> void:
 	var live := r!=null and not r.paused and r.outcome==""
-	var speed := r.hero.v if live else 0.
+	if not live:
+		for loop: AudioStreamPlayer in [motor,wind,siren,boost,passing]:
+			if loop.playing:
+				loop.stop()
+		return
+	var speed := r.hero.v
 	var gear := mini(5,int(speed/10.))
-	motor.pitch_scale = .86+minf(speed,55.)*.029+minf(1.,(speed-gear*10.)*.1)*.88
-	_loop(motor,live,-20.+minf(8.,speed*.17))
-	_loop(wind,speed>2.,-42.+minf(25.,speed*.42))
-	_loop(siren,live and r.chase,-15.)
-	_loop(boost,live and r.boosting,-13.)
-	if live and r.sound!="":
+	var rpm := clampf((speed-gear*10.)*.1,0.,1.)
+	var target := .86+minf(speed,55.)*.029+rpm*.88
+	motor.pitch_scale = lerpf(motor.pitch_scale,target,1.-exp(-dt*15.))
+	_loop(motor,true,-20.+minf(8.,speed*.17),dt)
+	_loop(wind,speed>2.,-42.+minf(25.,speed*.42),dt)
+	var gap := absf(r.grid[r.count].z-r.hero.z)
+	_loop(siren,r.chase,-16.-smoothstep(4.,39.,gap)*18.,dt)
+	_loop(boost,r.boosting,-13.,dt)
+	_pass(r,dt)
+	if r.sound!="":
 		play(r.sound)
 		r.sound = ""

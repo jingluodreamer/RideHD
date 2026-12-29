@@ -2,6 +2,7 @@ extends RefCounted
 # Coordinates are in metres, with ground at y=0. Vehicles face -Z. Building
 # doors and sign faces look towards +Z. Reuse this catalog across the race.
 
+const Tour = preload("res://tour.gd")
 const Geometry = preload("geometry.gd")
 const Vegetation = preload("vegetation.gd")
 const VehicleSpecs = preload("vehicle_specs.gd")
@@ -19,6 +20,7 @@ const Leaves = preload("leaves.gdshader")
 const BranchAtlas = preload("branches.png")
 
 var _meshes: Dictionary[String,ArrayMesh] = {}
+var _builder := Thread.new()
 var _facade := ShaderMaterial.new()
 var _solid := ShaderMaterial.new()
 var _contact := ShaderMaterial.new()
@@ -39,7 +41,37 @@ func _init() -> void:
 	_leaves.set_shader_parameter("leaves",BranchAtlas)
 
 
+# Build only this course's car bodies during the countdown. Geometry and
+# the result dictionary are private to the worker until it is joined.
+func prepare_traffic(course: int) -> void:
+	var jobs: Array[String] = []
+	for art in VehicleSpecs.TRAFFIC_TYPES:
+		var kind := VehicleSpecs.kind(course,art)
+		if not _meshes.has(kind+"0"):
+			jobs.append(kind)
+	if not jobs.is_empty():
+		_builder.start(_build_traffic.bind(jobs))
+
+func _build_traffic(jobs: Array[String]) -> Dictionary[String,ArrayMesh]:
+	var result: Dictionary[String,ArrayMesh] = {}
+	for kind in jobs:
+		for v in 2:
+			result[kind+str(v)] = _build(kind,v)
+	return result
+
+func finish_traffic() -> void:
+	if _builder.is_started():
+		_meshes.merge(_builder.wait_to_finish())
+
+func climate(route: int) -> void:
+	finish_traffic()
+	_solid.set_shader_parameter("night",Tour.night(route))
+	_leaves.set_shader_parameter("snow",route==Tour.ALPS)
+	_leaves.set_shader_parameter("autumn",route==Tour.KYOTO)
+	_stone.set_shader_parameter("snow",route==Tour.ALPS)
+
 func traffic_kind(course: int, art: int) -> String:
+	finish_traffic()
 	return VehicleSpecs.kind(course,art)
 
 

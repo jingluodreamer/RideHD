@@ -2,6 +2,8 @@ shader_type spatial;
 render_mode cull_disabled, diffuse_lambert, specular_disabled, fog_disabled;
 uniform sampler2D rock : source_color, repeat_enable, filter_linear_mipmap;
 uniform sampler2D grass : source_color, repeat_enable, filter_linear_mipmap;
+uniform bool snow;
+uniform bool mist;
 uniform vec3 valley : source_color;
 uniform vec3 summit : source_color;
 uniform vec3 air : source_color;
@@ -30,6 +32,10 @@ void fragment() {
 	vec3 pigment = mix(earth,stone,steep);
 	float gully = smoothstep(.08,.45,abs(UV.y));
 	pigment *= 1.-gully*.38;
+	if (snow) {
+		float cover = smoothstep(.35,.7,n.y+.19*fracture+.0007*ridge.y);
+		pigment = mix(stone*.63,vec3(.73,.86,1.)*(.78+.28*brush),cover);
+	}
 	vec3 bump = vec3(ledge.g-.19,0.,fracture-.20)*1.35;
 	NORMAL = mat3(VIEW_MATRIX)*normalize(n+bump);
 	// The far range is a scaled backdrop. Attenuate at the represented
@@ -38,5 +44,9 @@ void fragment() {
 	float haze = .39+.28*depth+.23*(1.-smoothstep(0.,49.,ridge.y));
 	ALBEDO = pigment*(1.-haze);
 	EMISSION = air*haze*(.79+.16*depth);
+	if (mist) {
+		ALBEDO *= .085;
+		EMISSION = mix(EMISSION,vec3(.295,.476,.45),.92);
+	}
 	ROUGHNESS = 1.;
 }

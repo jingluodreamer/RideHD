@@ -18,6 +18,7 @@ var _lining := ShaderMaterial.new()
 var _rock := ShaderMaterial.new()
 var _metal := ShaderMaterial.new()
 var _runs := {}
+var _prepared := false
 
 
 func _init() -> void:
@@ -103,6 +104,15 @@ func rebuild(road: Road) -> void:
 		if not seen.has(key):
 			_runs[key].queue_free()
 			_runs.erase(key)
+	if not _prepared and road.course==1 and road.route>=0:
+		_prepared = true
+		# "Next stop" skips the route preview. Register the three tunnel
+		# materials at the grid, before the first portal enters the ring.
+		if _runs.is_empty() and road.tiles.size()>1:
+			var warm := _segment(road,0,1,true,true)
+			warm.position.y = -128.
+			add_child(warm)
+			RenderingServer.frame_post_draw.connect(warm.queue_free,CONNECT_ONE_SHOT)
 
 
 func _segment(road: Road, first: int, end: int, entry: bool, exit: bool) -> MeshInstance3D:

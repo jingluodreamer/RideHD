@@ -4,6 +4,7 @@ render_mode diffuse_burley, specular_schlick_ggx;
 
 uniform vec3 paint : source_color = vec3(0.64, 0.02, 0.015);
 uniform float brake = 0.0;
+uniform bool night;
 uniform float siren = 0.0;
 uniform float rolling = 0.0;
 uniform int model = 0;
@@ -310,6 +311,10 @@ void fragment() {
 		float shell = ribbon(abs(UV.y)-.72,.061);
 		vec3 led = kind==22 ? vec3(.73,.89,1.) : vec3(1.,.011,.002);
 		float intensity = kind==22 ? 2.42 : .437+brake*3.85;
+		if (night) {
+			float range = smoothstep(7.,36.,-VERTEX.z);
+			intensity += kind==22 ? 1.31 : 1.25+range*1.95;
+		}
 		light = led*intensity*(.23+.64*guide+.35*diode*guide+.22*shell);
 		color = led*(.086+.25*shell+.22*guide);
 		rough = .136;

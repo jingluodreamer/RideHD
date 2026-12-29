@@ -1,8 +1,9 @@
 extends Node3D
 ## The native tile ring has 256 track units per step. A lane spans 250
 ## lateral units. Longitudinal scale follows the stock speedometer at 60 Hz.
-const STEP := 4.88
-const LATERAL := 0.0154
+const Tour := preload("res://tour.gd")
+const STEP := Tour.STEP
+const LATERAL := Tour.LATERAL
 const HEIGHT := 0.0154
 const TURN := LATERAL / STEP
 const STRIDE := 40
@@ -34,10 +35,17 @@ var center := PackedVector3Array()
 var angle := PackedFloat32Array()
 var coast_ledge := PackedFloat32Array()
 var first := 0
+var generation := 0
 var course := -1
+var route := -1
 var _last_update := -100000
 var _finish := 0
+var _record: ImageTexture
 var _walking_surface: TriangleMesh
+var _walking_cells: Dictionary[int,TriangleMesh] = {}
+var _road_vertices := PackedVector3Array()
+const COLUMNS := 18
+var _paving_indices := PackedInt32Array()
 
 func _init() -> void:
 	material.shader = Paving
@@ -65,8 +73,26 @@ func _init() -> void:
 	landscape.extra_cull_margin = 240.
 	add_child(landscape)
 
-func configure(index: int) -> void:
+# One texel per road cross-section. The pavement interpolates the
+# stored path along its own triangles, including crests and banked turns.
+func record_line(samples: PackedByteArray, enabled: bool) -> void:
+	_record = null
+	if not samples.is_empty():
+		var image := Image.create_from_data(samples.size(),1,false,Image.FORMAT_R8,samples)
+		_record = ImageTexture.create_from_image(image)
+	material.set_shader_parameter("record_path",_record)
+	display_line(enabled)
+
+func display_line(enabled: bool) -> bool:
+	var present := _record!=null
+	material.set_shader_parameter("record_size",_record.get_width() if present and enabled else 0)
+	return present
+
+func configure(index: int, track := -1) -> void:
+	if _record:
+		record_line(PackedByteArray(),false)
 	course = index
+	route = track
 	material.set_shader_parameter("start_z",STEP*57.65)
 	_last_update = -100000
 	_finish = 0
@@ -74,8 +100,32 @@ func configure(index: int) -> void:
 	material.set_shader_parameter("urban",index == 0)
 	material.set_shader_parameter("forest",index == 1)
 	material.set_shader_parameter("coastal",index == 4)
-	material.set_shader_parameter("field_color",Color(GROUND_TONES[index]))
-	ground.set_shader_parameter("field_color",Color(GROUND_TONES[index]))
+	var tone := Color(GROUND_TONES[index])
+	var climate := 0
+	match route:
+		Tour.TOKYO: climate = 1
+		Tour.SHANGHAI: climate = 5
+		Tour.ZHANGJIAJIE: climate = 6
+		Tour.VEGAS: climate = 2
+		Tour.LONDON: climate = 7
+		Tour.DUBAI: climate = 8
+		Tour.KYOTO:
+			climate = 9
+			tone = Color("aaa054")
+		Tour.ICELAND:
+			climate = 10
+			tone = Color("595765")
+		Tour.RIO: climate = 11
+		Tour.ALPS:
+			climate = 3
+			tone = Color("cbe3f9")
+		Tour.MOROCCO,Tour.DUNHUANG:
+			climate = 4
+			tone = Color("eda05e" if route==Tour.MOROCCO else "f9c786")
+	material.set_shader_parameter("climate",climate)
+	ground.set_shader_parameter("climate",climate)
+	material.set_shader_parameter("field_color",tone)
+	ground.set_shader_parameter("field_color",tone)
 	ground.set_shader_parameter("hilliness",[.67,1.6,.98,1.05,1.3][index])
 	ground.set_shader_parameter("coast",index==4)
 	material.set_shader_parameter("finish_z",-999.0)
@@ -92,6 +142,8 @@ func update_ring(packet: PackedInt32Array, begin: int, count: int, finish: int) 
 	var pivot := clampi(12 + shift, 0, tiles.size()-1) if not tiles.is_empty() else -1
 	if pivot >= 0 and (pivot - shift < 0 or pivot - shift >= count):
 		pivot = -1
+	if pivot < 0:
+		generation += 1
 	var pos := center[pivot] if pivot >= 0 else Vector3.ZERO
 	var yaw := angle[pivot] if pivot >= 0 else 0.0
 	first = z
@@ -162,6 +214,28 @@ func shoulder_height(i: int, lane: float) -> float:
 	var distance := (lane-edge(i,side))*LATERAL
 	return surface_height(i,clampf(distance,-27.,27.))
 
+# A foot or shoulder can cross one section boundary. Build the three
+# neighbouring spans directly from the CPU vertex buffer. Reading back
+# the entire pavement mesh during a crash forces a GPU synchronisation.
+func _contact_patch(i: int) -> TriangleMesh:
+	if _road_vertices.is_empty():
+		if not _walking_surface:
+			_walking_surface = pavement.mesh.generate_triangle_mesh()
+		return _walking_surface
+	if _walking_cells.has(i):
+		return _walking_cells[i]
+	var stride := (COLUMNS-1)*6
+	var first_index := maxi(0,i-1)*stride
+	var end_index := mini(tiles.size()-1,i+2)*stride
+	var faces := PackedVector3Array()
+	faces.resize(end_index-first_index)
+	for j in faces.size():
+		faces[j] = _road_vertices[_paving_indices[first_index+j]]
+	var surface := TriangleMesh.new()
+	surface.create_from_faces(faces)
+	_walking_cells[i] = surface
+	return surface
+
 # A fallen rider spans two or more triangles. Sample the mesh used for
 # rendering, including the raised kerb and the second deck of a fork.
 func _height_at(point: Vector3) -> float:
@@ -171,8 +245,7 @@ func _height_at(point: Vector3) -> float:
 func footing(z: float, lane: float, spread: float) -> Transform3D:
 	var i := clampi(floori((z-first)/256.),0,tiles.size()-1)
 	var pose := at(z,lane,shoulder_height(i,lane))
-	if not _walking_surface:
-		_walking_surface = pavement.mesh.generate_triangle_mesh()
+	_walking_surface = _contact_patch(i)
 	var point := pose.origin
 	var right := pose.basis.x
 	var forward := -pose.basis.z
@@ -269,6 +342,10 @@ func surface_height(i: int, offset: float) -> float:
 	if t[13] in [1,2,3] and (t[14]&0x30):
 		return 0.
 	var m := t[0]*STEP/256.
+	if offset< -2.3 and Tour.quay(route,(t[0]-TRACK_START)>>8):
+		return -2.6
+	if absf(offset)>2.3 and Tour.city_bridge(route,(t[0]-TRACK_START)>>8):
+		return -2.6
 	var swell := 1.6*sin(m*.043)+1.1*sin(m*.083)
 	var distance := absf(offset)
 	if course==4 and offset<0.:
@@ -304,7 +381,22 @@ func _build_mesh() -> void:
 	var curb := .125 if course == 0 else .015
 	var branch := false
 	var approach := -1
-	var columns := 18
+	var columns := COLUMNS
+	# The base ribbon always has the same topology. Sharing one packed
+	# index buffer avoids building over 1,400 small arrays on each shift.
+	var count := tiles.size()*columns
+	vert.resize(count)
+	norm.resize(count)
+	tangents.resize(count*4)
+	tex.resize(count)
+	edges.resize(count)
+	if _paving_indices.size()!=(tiles.size()-1)*(columns-1)*6:
+		_paving_indices.clear()
+		for row in range(1,tiles.size()):
+			for c in range(1,columns):
+				var v := row*columns+c
+				_paving_indices.append_array(PackedInt32Array([v-columns-1,v-1,v,v-columns-1,v,v-columns]))
+	tri = _paving_indices
 	for i in tiles.size():
 		var t := tiles[i]
 		var e := _section(i)
@@ -326,6 +418,14 @@ func _build_mesh() -> void:
 						right,right+.08,right+.32,right+3.55,right+5.,right+12.,right+23.,right+29.,right+35.]
 		var heights := [-8.,surface_height(i,-29.),surface_height(i,-23.),surface_height(i,-12.),curb,curb,curb,curb,0.,
 						0.,curb,curb,curb,curb,surface_height(i,12.),surface_height(i,23.),surface_height(i,29.),-8.]
+		if route in [Tour.TOKYO,Tour.SHANGHAI,Tour.LONDON] and heights[3]<-2.:
+			heights[4] = -2.6
+			heights[5] = -2.6
+			offsets[6] = left-2.3
+			if route in [Tour.TOKYO,Tour.LONDON] and heights[14]<-2.:
+				heights[12] = -2.6
+				heights[13] = -2.6
+				offsets[11] = right+2.3
 		if t[18]==2 and t[19]==0:
 			var reach := clampf(branch_offset(i)+(t[22]-t[6])*LATERAL,0.,29.)
 			for j in range(13,columns):
@@ -350,14 +450,15 @@ func _build_mesh() -> void:
 			heights.fill(0.)
 		for c in columns:
 			var x: float = offsets[c]
-			vert.append(center[i]+side*(x+t[4]*LATERAL)+Vector3.UP*heights[c])
-			norm.append(road_normal)
-			tangents.append_array(PackedFloat32Array([side.x,0.,side.z,1.]))
-			tex.append(Vector2(x+stripe,m))
-			edges.append(marks)
-			if i and c:
-				var v := i*columns+c
-				tri.append_array(PackedInt32Array([v-columns-1,v-1,v,v-columns-1,v,v-columns]))
+			var v := i*columns+c
+			vert[v] = center[i]+side*(x+t[4]*LATERAL)+Vector3.UP*heights[c]
+			norm[v] = road_normal
+			tangents[4*v] = side.x
+			tangents[4*v+1] = 0.
+			tangents[4*v+2] = side.z
+			tangents[4*v+3] = 1.
+			tex[v] = Vector2(x+stripe,m)
+			edges[v] = marks
 	if branch:
 		# Both ribbons are shown at a fork. The active branch remains the
 		# reference for the camera until the original engine latches a side.
@@ -406,4 +507,6 @@ func _build_mesh() -> void:
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 	pavement.mesh = mesh
+	_road_vertices = PackedVector3Array() if branch else vert
+	_walking_cells.clear()
 	_walking_surface = null

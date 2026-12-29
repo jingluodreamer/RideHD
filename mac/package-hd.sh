@@ -52,9 +52,9 @@ cp "$root/godot/fonts/OFL.txt" "$assets/RideSans-OFL.txt"
 cp "$root/mac/Info.plist" "$plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier io.github.jingluodreamer.ridehd" "$plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable RideHD" "$plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleVersion 2" "$plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 2.0.0" "$plist"
-/usr/libexec/PlistBuddy -c "Set :NSHumanReadableCopyright RideHD · AGPL-3.0 · https://github.com/jingluodreamer/RideHD/tree/v2.0.0" "$plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion 3" "$plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 2.1.0" "$plist"
+/usr/libexec/PlistBuddy -c "Set :NSHumanReadableCopyright RideHD · AGPL-3.0 · https://github.com/jingluodreamer/RideHD" "$plist"
 for field in CFBundleName CFBundleDisplayName; do
     /usr/libexec/PlistBuddy -c "Set :$field 疾风公路 · RideHD" "$plist"
 done

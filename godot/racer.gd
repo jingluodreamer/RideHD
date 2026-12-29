@@ -14,6 +14,7 @@ var rider := Rider.new()
 var effects := Effects.new()
 var hero := false
 var police := false
+var _ghost := false
 var slot := 0
 var identity := -1
 var z := 0.
@@ -44,6 +45,7 @@ var _mode_time := 0.
 var _sequence := -1
 var _last_cell := 0
 var _phase := 0.
+var _pose_dt := 0.
 var _health := -1
 var _was_placed := false
 var _fall_side := 1.
@@ -56,6 +58,23 @@ var _heading := 0.
 var _contact: MeshInstance3D
 var _rider_contact: MeshInstance3D
 static var _contact_plane: PlaneMesh
+
+# Only private mesh builders run off the main thread. The live caches are
+# populated once the complete set is returned, before the first grid is built.
+static func build_field() -> Array:
+	var bikes := {}
+	var suits := {}
+	for family in [Bike.Builder.RAT,Bike.Builder.SPORT,Bike.Builder.SUPER,Bike.Builder.PATROL]:
+		for tier in [Bike.Builder.FAR,Bike.Builder.ROAD]:
+			bikes[family*2+tier] = Bike.Builder.new().build(family,tier)
+	for cut in [Rider.Body.Cut.CLASSIC,Rider.Body.Cut.DENIM,Rider.Body.Cut.CIRCUIT,Rider.Body.Cut.PATROL]:
+		for close in [false,true]:
+			suits[cut*2+int(close)] = Rider.Body.new().build(close,cut)
+	return [bikes,suits]
+
+static func install_field(meshes: Array) -> void:
+	Bike._models.merge(meshes[0])
+	Rider._suits.merge(meshes[1])
 
 func setup(index: int, is_hero: bool, is_cop: bool, character: int) -> void:
 	slot = index
@@ -83,6 +102,22 @@ func setup(index: int, is_hero: bool, is_cop: bool, character: int) -> void:
 	_contact.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_contact)
 
+func lights(enabled: bool) -> void:
+	bike.lights(enabled)
+	var suit := rider._model.material_override as ShaderMaterial
+	suit.set_shader_parameter("night",enabled)
+
+func make_ghost() -> void:
+	_ghost = true
+	var glass := ShaderMaterial.new()
+	glass.shader = preload("res://ghost.gdshader")
+	var models := bike._parts.duplicate()
+	models.append(rider._model)
+	for mesh in models:
+		mesh.material_override = glass
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	effects.hide()
+
 func display_pose(frame3d: Transform3D, variant: int, t: float, dt: float, gesture: String) -> void:
 	bike.transform = frame3d
 	rider.transform = frame3d
@@ -91,7 +126,7 @@ func display_pose(frame3d: Transform3D, variant: int, t: float, dt: float, gestu
 	bike.pose(dt,state)
 	rider.pose(dt,state)
 
-func _animation(seq: int, cell: int, dt: float) -> void:
+func _animation(seq: int, cell: int, dt: float, progress: int) -> void:
 	# Sequences 10..27 are left/right pairs of chain, baton, punches and
 	# kicks. Repeated swings can start without a change in sequence number.
 	var strike := seq >= 10 and seq <= 27
@@ -114,6 +149,9 @@ func _animation(seq: int, cell: int, dt: float) -> void:
 	_sequence = seq
 	_last_cell = cell
 	if not _attack:
+		return
+	if strike and progress>0:
+		_phase = (progress-1)*.0001
 		return
 	_phase += dt/_clip_duration
 	if strike:
@@ -180,7 +218,8 @@ func advance(delta: float, clock: float, road: Road, src: PackedInt32Array) -> v
 	var effort := clampf(float(src[8])/maxi(1,src[9]),-1.,1.)
 	var bank := clampf(src[10]*ANGLE/.76,-1.,1.)
 	var target_lean := lerpf(bank,effort,.28) if not mount else effort
-	lean = lerpf(lean,target_lean,1.-exp(-dt*14.))
+	# The standalone simulation already filters bank at 60 Hz.
+	lean = target_lean if road.route>=0 and not mount else lerpf(lean,target_lean,1.-exp(-dt*14.))
 	speed = src[7]*SPEED
 	if _gear!=src[15]:
 		if _gear>=0 and not teleport and speed>2. and not mount:
@@ -196,21 +235,12 @@ func advance(delta: float, clock: float, road: Road, src: PackedInt32Array) -> v
 	if _health >= 0 and src[30] < _health:
 		hit = 1.
 	_health = src[30]
-	# Render intervals seldom divide the native 60/120 Hz tick exactly.
-	# Cruise at the supplied forward speed while easing packet timing error
-	# over several frames. Keep the short follow distance of the lane filter.
-	var forward := blend
-	var gap := src[4]-z
-	if not teleport and not mount and speed>4. and gap>0.:
-		var travel := src[7]*(60./256.)
-		var residual := gap-travel*(dt+.019)
-		var step := travel*dt+residual*(1.-exp(-dt*10.))
-		# Stay behind the latest sample, even when braking or losing a frame.
-		forward = clampf(step/gap,blend*.65,minf(1.,blend*1.5))
-	z = lerpf(z,src[4],forward)
-	lane = lerpf(lane,src[5]/256.,blend)
-	rider_z = lerpf(rider_z,src[22] if mount else src[4],forward)
-	rider_lane = lerpf(rider_lane,(src[23] if mount else src[5])/256.,blend)
+	# Core samples the same fixed-step interval for bikes and traffic.
+	# Smoothing a position again adds speed-dependent collision error.
+	z = src[4]
+	lane = src[5]/256.
+	rider_z = src[22] if mount else z
+	rider_lane = src[23]/256. if mount else lane
 	# nRise is clearance above the *native* terrain. It can jump by tens of
 	# metres at a cliff. Combine both terms before projecting onto this road.
 	var lift := maxf(0.,src[6]/256.+minf(0.,src[12]))*Road.HEIGHT
@@ -241,10 +271,10 @@ func advance(delta: float, clock: float, road: Road, src: PackedInt32Array) -> v
 	if not mount and _bike_altitude > .035:
 		bike_frame.basis *= Basis(Vector3.RIGHT,clampf(src[39]*.00007,-.33,.33)*smoothstep(.035,.24,_bike_altitude))
 	bike.transform = bike_frame
-	_contact.visible = _bike_altitude < .45
+	_contact.visible = not _ghost and _bike_altitude < .45
 	if _contact.visible:
 		_contact.transform = frame.translated_local(Vector3.UP*.025)
-	_animation(src[26],src[27],dt)
+	_animation(src[26],src[27],dt,src[28] if road.route>=0 else 0)
 	# Look through the bend ahead, leading the steering and the lean.
 	var ahead := mini(tile+3+int(absf(speed)*.11),road.angle.size()-1)
 	var curve := clampf(road.angle[ahead]-road.angle[tile],-.38,.38)
@@ -281,18 +311,25 @@ func advance(delta: float, clock: float, road: Road, src: PackedInt32Array) -> v
 		"rival":rival_offset, "backhand":_backhand,"take_weapon":_take_weapon,"gesture":{5:"win",6:"one_arm",9:"hit"}.get(src[26],""),
 		"wheelie":_wheelie,"shift":shift,"rpm":clampf(src[16]/65535.,0.,1.),"stopped":src[26]==8 and speed<1.,"waiting":src[26]==37,
 		"run_speed":absf(src[38]*SPEED),
-		"grounded":_bike_altitude<.07,"skid":clampf(absf(src[21])/75.,0.,1.),"offroad":offroad}
+		"rail":src[25],"grounded":_bike_altitude<.07,"skid":clampf(absf(src[21])/75.,0.,1.),"offroad":offroad}
 	if mode:
 		state["rider_sequence"] = src[26]
 		state["rider_altitude"] = _rider_altitude
 		state["ground_up"] = body.basis.inverse()*ground_up
 		state["bike_to_rider"] = body.affine_inverse()*bike_frame
 	bike.pose(dt,state)
-	rider.pose(dt,state)
+	# Move every bike each frame. At a distance only the skeleton can wait.
+	_pose_dt += dt
+	var distance := absf(z-road.tiles[12][0])*Road.STEP/256.
+	var cadence := 1./15. if distance>82. else 1./30.
+	if hero or teleport or mode or mount or _attack or distance<36. or _pose_dt+.00001>=cadence:
+		rider.pose(_pose_dt,state)
+		_pose_dt = 0.
 	if mode in [1,2,3] or _rider_contact:
 		_contact_shadow()
-	effects.transform = frame
-	effects.pose(dt,state)
+	if not _ghost:
+		effects.transform = frame
+		effects.pose(dt,state)
 
 func _contact_shadow() -> void:
 	var falling := mode in [1,2,3] and _rider_altitude<.68

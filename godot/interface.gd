@@ -12,26 +12,33 @@ const Race := preload("race.gd")
 const Ride := preload("ride.gd")
 const TITLES := {"home":"疾风公路","arcade":"街机快赛","career":"生涯锦标赛",
 	"tracks":"选择赛道","shop":"车库","paint":"更换涂装","bikes":"选择赛车",
-	"tune":"性能升级","options":"游戏设置","result":"比赛结果","pause":"已暂停"}
-const GROUPS := ["新路线","经典地区 · 重绘路线"]
+	"tune":"性能升级","options":"游戏设置","result":"比赛结果","splits":"分段成绩","pause":"已暂停"}
+const GROUPS := ["新路线","经典地区 · 重绘路线","世界巡回","中国巡回","洲际挑战"]
 const QUALITY := ["均衡","流畅","超清"]
 const MODES := ["新秀","精英","大师"]
 var profile: Profile
 var race: Race
 var _ride: Ride
+var navigation := preload("navigation.gd").new()
 var page := "home"
 var choice := 0
 var career := false
 var group := 0
 var league := 0
 var arcade_bike := 0
+var using_pad := false:
+	set(value):
+		if using_pad!=value:
+			using_pad = value
+			queue_redraw()
+var show_fps := false
+var previous_best := 0.
 var notice := ""
 var remaining := 0.
 var reward := 0
 var unlocked := false
 var record := false
 var rows: Array = []
-var age := 0.
 var _prev_place := 0
 var _lead := 0.
 var _gain := 0
@@ -69,8 +76,8 @@ func _ready() -> void:
 func _text(value: String, pos: Vector2, height: int, color := WHITE, font: Font = null, align := 0., outline := 0, edge := Color("060d17c8")) -> void:
 	if not font:
 		font = regular
-	var width := font.get_string_size(value,HORIZONTAL_ALIGNMENT_LEFT,-1,height).x
-	pos.x -= width*align
+	if align!=0.:
+		pos.x -= font.get_string_size(value,HORIZONTAL_ALIGNMENT_LEFT,-1,height).x*align
 	if outline:
 		draw_string_outline(font,pos,value,HORIZONTAL_ALIGNMENT_LEFT,-1,height,outline,Color(edge,edge.a*color.a))
 	draw_string(font,pos,value,HORIZONTAL_ALIGNMENT_LEFT,-1,height,color)
@@ -105,24 +112,26 @@ func _draw_arrest() -> void:
 
 func flash(message: String) -> void:
 	notice = message
+	queue_redraw()
 	remaining = 2.3
 
 func route() -> int:
-	return group*5+mini(4,choice)
+	return Tour.GROUPS[group][mini(4,choice)]
 
 func stage() -> int:
-	return league*Tour.LEGS+route()
+	return Tour.record_slot(route(),league)
 
 func selected_bike() -> int:
 	if page in ["shop","bikes"] and choice<6:
 		return choice
 	if page=="arcade" or (page=="tracks" and not career):
 		return arcade_bike
-	if page in ["pause","result"] and race:
+	if page in ["pause","result","splits","options"] and race:
 		return race.model
 	return profile.bike
 
 func refresh() -> void:
+	queue_redraw()
 	var p := profile
 	rows = []
 	match page:
@@ -130,18 +139,27 @@ func refresh() -> void:
 			var score := p.next_stage()
 			rows = [["街机快赛","自由选车"],["生涯锦标赛","%02d / 30"%score],["车库","%d / 6"%p.garage.size()],["设置与操作","F11  全屏"],["退出游戏",""]]
 		"arcade":
-			rows = [["全新赛道","5 条"],["经典地区","5 条重绘路线"],["海岸试骑","1.20 km"],
-				["选择赛车",Tour.BIKES[arcade_bike]],["难度","‹  "+MODES[p.difficulty]+"  ›"]]
+			rows = [["全新赛道","5 条"],["经典地区","5 条重绘路线"],["世界巡回","新增 5 条"],["中国巡回","新增 5 条"],["洲际挑战","新增 5 条"],["海岸试骑","1.20 km"],
+				["选择赛车",Tour.BIKES[arcade_bike]],["比赛形式","‹  单人计时  ›" if p.solo else "‹  多车竞速  ›"],["难度","‹  "+MODES[p.difficulty]+"  ›"]]
+			for g in Tour.GROUPS.size():
+				var done := 0
+				for track in Tour.GROUPS[g]:
+					if p.best_time(Tour.record_slot(track,p.difficulty),false,p.solo)>0.:
+						done += 1
+				if done>0:
+					rows[g][1] = "已完赛  %d / 5"%done
 		"career","tracks":
 			for i in 5:
-				var k := group*5+i
-				var j := k+league*Tour.LEGS
+				var k: int = Tour.GROUPS[group][i]
+				var j := Tour.record_slot(k,league)
 				var desc := "%.2f km"%(Tour.length_m(k,league)*.001)
 				if career:
 					if j>p.next_stage():
 						desc = "未解锁"
 					elif p.best[j]:
 						desc = "最佳  第 %d 名"%p.best[j]
+				elif p.best_time(j,false,p.solo)>0.:
+					desc = Tour.time_text(p.best_time(j,false,p.solo))
 				rows.append([Tour.TRACKS[k],desc])
 			if career:
 				rows.append(["切换赛区","‹  %d / 6  ›"%(league*2+group+1)])
@@ -163,29 +181,64 @@ func refresh() -> void:
 				rows.append([Tour.UPGRADES[i],"等级 %d   ·   %d 币"%[p.garage[p.bike][i],price] if price else "已满级"])
 		"options":
 			rows = [["音量","‹  %d%%  ›"%p.volume],["画质","‹  "+QUALITY[p.quality]+"  ›"],
-				["动态模糊","开" if p.blur else "关"],["全屏","开" if p.fullscreen else "关"],["返回主菜单",""]]
-		"pause": rows = [["继续比赛","Esc"],["重新开始",""],["退出本场",""]]
+				["动态模糊","开" if p.blur else "关"],["全屏","开" if p.fullscreen else "关"],["帧率上限","‹  120 FPS  ›" if p.high_refresh else "‹  60 FPS  ›"],["比赛小地图","开" if p.map_enabled else "关"],["跟车视角","远景" if p.wide_view else "标准"],
+				["雨雪效果","开" if p.weather else "关"],["最佳走线","开" if p.show_line else "关"],
+				["稳定镜头","开" if p.steady_view else "关"],["自动加速","开" if p.auto_gas else "关"],
+				["返回暂停菜单" if race else "返回主菜单",""]]
+		"pause": rows = [["继续比赛","Esc"],["重新开始",""],["设置与操作",""],["退出本场",""]]
 		"result":
 			if can_advance():
-				rows.append(["下一场",Tour.TRACKS[(race.track+1)%Tour.LEGS]])
+				rows.append(["下一场" if career else "下一站",Tour.TRACKS[next_track()]])
 			rows.append(["再跑一次",""])
 			rows.append(["返回选单",""])
+			if can_compare():
+				rows.append(["分段成绩",""])
 			rows.append(["主菜单",""])
+		"splits": rows = [["返回比赛结果",""]]
+
+func can_compare() -> bool:
+	return race.outcome=="finish" and not race.splits.is_empty()
 
 func can_advance() -> bool:
-	return career and race.outcome=="finish" and race.place<=3 and race.league*Tour.LEGS+race.track+1<Tour.STAGES
+	if race.outcome!="finish":
+		return false
+	if not career:
+		return race.track>=Tour.WORLD
+	return race.place<=3 and race.league*Tour.LEGS+race.track+1<Tour.STAGES
+
+func next_track() -> int:
+	if career:
+		return (race.track+1)%Tour.LEGS
+	return Tour.WORLD if race.track+1==Tour.TRACK_COUNT else race.track+1
 
 func option_rect(i: int) -> Rect2:
-	var compact := rows.size()>6
-	var step := 75 if compact else 93
-	var y := 298 if compact else (304 if page!="result" else 536)
+	if page=="splits":
+		return Rect2(size.x-552.,837.+(size.y-1080.)*.5,394.,81.)
+	var compact := rows.size()>6 or (page=="result" and rows.size()>4)
+	var step := 52 if rows.size()>10 else (62 if rows.size()>8 else (75 if compact else 93))
+	var y := 536 if page=="result" else (298 if compact else 304)
 	return Rect2(111.,y+step*i+(size.y-1080.)*.5,559.,step-10.)
 
+# Match the actual width of the value, including its font fallback.
+# The highlighted slab slides 20 px to the right on hover.
+func adjust_at(i: int, x: float) -> int:
+	var detail: String = rows[i][1]
+	if not detail.begins_with("‹"):
+		return 0
+	var end := option_rect(i).end.x+(2. if choice==i else -18.)
+	var span := regular.get_string_size(detail,HORIZONTAL_ALIGNMENT_LEFT,-1,25).x
+	if x<end-span-24.:
+		return 0
+	return -1 if x<end-span*.5 else 1
+
 func _process(dt: float) -> void:
-	age += dt
-	remaining -= dt
-	_lead -= dt
-	queue_redraw()
+	if page=="race":
+		_lead -= dt
+		queue_redraw()
+	elif remaining>0.:
+		remaining -= dt
+		if remaining<=0.:
+			queue_redraw()
 
 func _draw() -> void:
 	if page=="race":
@@ -197,43 +250,73 @@ func _draw() -> void:
 	draw_texture_rect(_shade,Rect2(0.,0.,size.x,180.),false)
 	var accent := ACCENT
 	var title: String = TITLES[page]
-	var caption := "RIDE  HD     /     2.0"
+	var caption := "RIDE  HD     /     2.1"
 	var hint := ""
+	var confirm := " A 键" if using_pad else "回车"
 	var p := profile
 	match page:
 		"home":
-			hint = ["选一辆赛车，在 11 条路线中自由比赛。","每场进前三，赢取奖金，解锁下一场。","买车、升级零件，或换上喜欢的涂装。","调整画质与音量，查看比赛按键。","生涯和设置会自动保存。"][choice]
+			hint = ["选一辆赛车，在 %d 条路线中自由比赛。"%Tour.TRACKS.size(),"每场进前三，赢取奖金，解锁下一场。","买车、升级零件，或换上喜欢的涂装。","调整画质与音量，查看比赛按键。","生涯和设置会自动保存。"][choice]
 		"arcade":
-			hint = ["从港城出发，穿过山口、丘陵和海湾。","城市、山脉、半岛、山谷与太平洋海岸。","六车短赛，沿用 RideHD 1.0 的海岸路线。","六辆车都能试，街机模式不花生涯奖金。","左右切换难度，海岸试骑固定为新秀。"][choice]
-			if choice==2 and p.records[Tour.STAGES]>0.:
-				hint = "海岸试骑最佳用时   "+Tour.time_text(p.records[Tour.STAGES])
+			caption = ("单人计时" if p.solo else "多车竞速")+"    /    "+Tour.LEVELS[0 if choice==Tour.SHORT_ROW else p.difficulty]
+			hint = ["从港城出发，穿过山口、丘陵和海湾。","城市、山脉、半岛、山谷与太平洋海岸。","从东京湾岸到拉斯维加斯，挑战五条世界赛道。","从浦江夜色到敦煌沙海，挑战五条中国赛道。","穿过伦敦和迪拜，沿京都红叶林、冰岛火山和里约海湾竞速。","六车短赛，沿用 RideHD 1.0 的海岸路线。","六辆车都能试，街机模式不花生涯奖金。","单人计时没有对手、车流和巡警。再跑时可追赶自己的影子车手。","左右切换难度，海岸试骑固定为新秀。"][choice]
+			if choice==Tour.SHORT_ROW:
+				var sprint := p.best_time(Tour.STAGES,false,p.solo)
+				if sprint>0.:
+					hint = "海岸试骑最佳用时   "+Tour.time_text(sprint)
+				elif p.solo:
+					hint = "1.20 公里的海岸短赛，适合练习起步和过弯。"
 		"career","tracks":
 			caption = Tour.LEVELS[league]+"    /    "+GROUPS[group]
 			hint = Tour.TIPS[route()]
+			if not career and p.solo:
+				caption += "    /    单人计时"
+				if "来车" in hint or "慢车" in hint or "车辆" in hint:
+					hint = "本场没有车流和巡警。先熟悉弯道，再挑战个人最佳。"
 			if career and stage()>p.next_stage():
 				hint = "先在上一场取得前三名，即可解锁。"
 			if choice==5:
-				hint = "用左右方向键或回车切换赛区。"
+				hint = "用左右方向键或"+confirm+"切换赛区。"
 			if career and p.next_stage()==Tour.STAGES:
 				title = "全赛季通关"
 		"shop","tune","bikes","paint":
 			caption = "RIDE  HD     /     车队工坊"
 			if page=="shop":
-				hint = "回车购买并使用这辆车。" if not p.garage.has(choice) else "回车使用这辆车。"
+				hint = "按"+confirm+("购买并使用这辆车。" if not p.garage.has(choice) else "使用这辆车。")
 				if choice>=6:
 					hint = "改装当前生涯用车，或为车队换色。"
 			elif page=="tune":
 				hint = ["提高极速与加速能力。","提高转向响应，减轻弯道侧滑。","减轻撞车、摔车和遭受攻击时的损伤。"][choice]
-			elif page=="paint": hint = "涂装免费，选中后按回车保存。"
+			elif page=="paint": hint = "涂装免费，选中后按"+confirm+"保存。"
 			else: hint = "街机用车和生涯车库各自独立。"
 		"options":
 			hint = "左右选择设置，修改后自动保存。"
+			if choice==1 and p.quality!=2:
+				hint = "均衡和流畅模式会根据帧率自动调整 3D 分辨率。"
+			elif choice==4:
+				hint = "高刷新率屏幕可选 120 FPS，实际帧率取决于设备。"
+			elif choice==5:
+				hint = "小地图提示急弯。红色三角是来车，橙点是慢车，蓝点是巡警。"
+			elif choice==6:
+				hint = "比赛中按 C 或手柄 LB 切换视角。"
+			elif choice==7:
+				hint = "东京和伦敦有雨，阿尔卑斯有雪。开关不影响轮胎抓地力。"
+			elif choice==8:
+				hint = "刷新个人最佳后，比赛中按 G 或按下右摇杆查看当时的走线。"
+			elif choice==9:
+				hint = "关闭镜头震动和过弯侧倾，加速时保持视野稳定。"
+			elif choice==10:
+				hint = "起步后自动给油。按住 S 或手柄 LT 刹车，松开后恢复加速。"
 			_controls()
 		"pause":
 			caption = Tour.TRACKS[race.track]+"    /    "+Tour.time_text(race.elapsed)
 			_controls()
+		"splits":
+			caption = Tour.LEVELS[race.league]+"    /    "+Tour.TRACKS[race.track]
+			hint = "时间差按本场开始前的个人最佳计算。绿色表示更快，黄色表示更慢。" if previous_best>0. else "首次完赛。下次挑战时可以对比各段用时。"
+			_split_table(mid)
 		"result":
-			title = "第 %d 名"%race.place
+			title = "计时完成" if race.trial else "第 %d 名"%race.place
 			if race.outcome!="finish":
 				title = "被巡警拦下" if race.outcome=="caught" else "车辆损毁"
 				accent = RED
@@ -241,6 +324,10 @@ func _draw() -> void:
 				title = "全赛季通关"
 			caption = Tour.LEVELS[race.league]+"    /    "+Tour.TRACKS[race.track]
 			hint = "前三名可解锁下一场。" if career else "街机模式只记录最佳用时。"
+			if race.trial:
+				hint = "选「再跑一次」，挑战这条赛道的个人最佳。"
+			elif not career and can_advance():
+				hint = "选「下一站」沿用当前赛车和难度，继续挑战巡回赛道。"
 			if unlocked:
 				hint = "下一场已解锁。" if can_advance() else "你已跑完三个组别的全部赛事！"
 			_results(mid)
@@ -262,33 +349,40 @@ func _draw() -> void:
 		_slab(box.position.x+dx,box.position.y,box.size.x,box.size.y,13.,accent if active else Color("0a1422cf"))
 		_slab(box.position.x-11.+dx,box.position.y,6.,box.size.y,13.,accent if active else Color("c9d6ea52"))
 		_text("%02d"%(i+1),pos+Vector2(31.,-1.),29,fg if active else Color("8b9aad"),numbers)
-		_text(rows[i][0],pos+Vector2(94.,0.),32,fg,bold)
-		_text(rows[i][1],pos+Vector2(box.size.x-18.,-1.),25,fg if active else FAINT,regular,1.)
+		_text(rows[i][0],pos+Vector2(94.,0.),29 if rows.size()>10 else 32,fg,bold)
+		var detail: String = "Start" if page=="pause" and using_pad and i==0 else rows[i][1]
+		_text(detail,pos+Vector2(box.size.x-18.,-1.),25,fg if active else FAINT,regular,1.)
 	if page in ["shop","bikes","tune","paint"]:
 		_specs()
 	if page in ["tracks","career"] and choice<5:
-		var t := p.times[stage()] if career else p.records[stage()]
-		_text("%.2f km     /     最佳用时  %s"%[Tour.length_m(route(),league)*.001,Tour.time_text(t)],Vector2(size.x-81.,size.y-122.),32,WHITE,bold,1.,4)
+		_slab(size.x-484.,138.,413.,163.,12.,Color("081221ce"))
+		_text("路线预览",Vector2(size.x-449.,176.),23,FAINT,bold)
+		_text("%.2f km"%(Tour.length_m(route(),league)*.001),Vector2(size.x-95.,176.),24,ACCENT,numbers,1.)
+		navigation.preview(self,route(),league)
+		var t := p.best_time(stage(),career,p.solo)
+		_text("最佳用时  "+Tour.time_text(t),Vector2(size.x-81.,size.y-122.),32,WHITE,bold,1.,4)
 	if remaining>0.:
 		hint = notice
 	if p.save_error:
 		hint = "存档写入失败，请检查磁盘空间和目录权限。"
 	_text(hint,Vector2(110.,size.y-117.),27,ACCENT if remaining>0. or p.save_error else WHITE,bold,0.,3)
 	draw_line(Vector2(105.,size.y-88.),Vector2(size.x-94.,size.y-88.),Color("e7f3fd66"),2.)
-	var footer := "↑ ↓   选择       回车   确认"
+	var footer := "方向键   选择       A   确认" if using_pad else "↑ ↓   选择       回车   确认"
 	if page=="career": footer += "       ← →   切换赛区"
-	if page!="home": footer += "       Esc   返回"
+	if page!="home": footer += "       B   返回" if using_pad else "       Esc   返回"
 	_text(footer,Vector2(110.,size.y-42.),24,FAINT,bold,0.,2)
-	_text("RIDE  HD     /     02",Vector2(size.x-95.,size.y-41.),25,WHITE,numbers,1.)
+	_text("RIDE  HD     /     2.1",Vector2(size.x-95.,size.y-41.),25,WHITE,numbers,1.)
 
 func _controls() -> void:
 	var x := size.x-733.
 	var y := size.y*.5-298.
 	_slab(x,y,612.,592.,48.,Color("0b1423e9"))
 	_text("比赛操作",Vector2(x+93.,y+79.),39,ACCENT,bold)
-	var keys := [["加速  /  刹车","W  /  S"],["向左  /  向右","A  /  D"],["氮气加速","Shift + W"],["出拳  /  反手","J  /  空格"],["踢腿","回车"],["暂停  /  返回","Esc"],["切换全屏","F11"]]
+	var keys := [["加速  /  刹车","W  /  S"],["向左  /  向右","A  /  D"],["氮气加速","Shift + W"],["出拳  /  反手","J  /  空格"],["踢腿","回车"],["暂停  /  返回","Esc"],["切换视角","C"],["最佳走线","G"],["全屏  /  显示帧率","F11  /  F3"]]
+	if using_pad:
+		keys = [["加速  /  刹车","RT  /  LT"],["左右转向","左摇杆"],["氮气加速","RB + RT"],["出拳  /  反手","X  /  Y"],["踢腿","A"],["切换视角","LB"],["最佳走线","按下右摇杆"],["暂停  /  继续","Start"],["返回","B"]]
 	for i in keys.size():
-		var pos := Vector2(x+92.-i*5.,y+149.+63.*i)
+		var pos := Vector2(x+92.-i*5.,y+137.+51.*i)
 		_text(keys[i][0],pos,28,FAINT)
 		_text(keys[i][1],pos+Vector2(445.,0.),29,WHITE,bold,1.)
 
@@ -312,12 +406,73 @@ func _results(mid: float) -> void:
 	var values := [Tour.time_text(r.elapsed),"%d  /  %d"%[r.hits,r.escapes],"%+d 币"%reward]
 	if not career:
 		labels[2] = "个人最佳"
-		values[2] = Tour.time_text(profile.records[Tour.STAGES if r.track==Tour.SPRINT else r.league*Tour.LEGS+r.track])
+		values[2] = Tour.time_text(profile.best_time(Tour.record_slot(r.track,r.league),false,r.trial!=null))
+	if r.trial:
+		labels[1] = "此前最佳"
+		values[1] = Tour.time_text(previous_best)
 	if record:
 		_text("刷新纪录",Vector2(686.,mid+336.),26,MINT,bold,0.,3)
 	for i in 3:
 		_text(labels[i],Vector2(130.,mid+337.+i*62.),29,FAINT,bold)
 		_text(values[i],Vector2(650.,mid+337.+i*62.),34,ACCENT if i==2 else WHITE,bold,1.,3)
+
+func _split_table(mid: float) -> void:
+	var columns := [245.,463.,683.,884.,1106.]
+	var labels := ["里程","本段用时","累计用时","均速","累计时间差"]
+	var last := race.splits.size()
+	var y := mid+309.
+	_slab(101.,y-39.,1041.,59.+43.*(last+1),0.,Color("081323e8"))
+	for k in columns.size():
+		_text(labels[k],Vector2(columns[k],y),25,FAINT,bold,1.)
+	var previous := 0.
+	for i in last+1:
+		var finish := i==last
+		var metres := race.length_m if finish else int((i+1)*Race.SPLIT_DISTANCE)
+		var stamp := race.elapsed if finish else float(race.splits[i])
+		var duration := stamp-previous
+		var kmh := (metres-i*Race.SPLIT_DISTANCE)*3.6/maxf(.001,duration)
+		var best := previous_best if finish else (float(race.best_splits[i]) if i<race.best_splits.size() else 0.)
+		var gap := roundi((stamp-best)*100.)
+		var gap_text := "—" if best<=0. else ("%+.2f 秒"%(gap*.01) if gap!=0 else "持平")
+		var color := WHITE if best<=0. or gap==0 else (MINT if gap<0 else ACCENT)
+		y += 43.
+		var fields := ["终点" if finish else "%.2f km"%(metres*.001),Tour.time_text(duration),Tour.time_text(stamp),"%d km/h"%roundi(kmh),gap_text]
+		if finish or i%2==0:
+			draw_rect(Rect2(101.,y-33.,1041.,43.),Color("fbbe1c29" if finish else "8bafdc13"))
+		for k in fields.size():
+			var tint := color if k==4 else (ACCENT if finish and k==0 else WHITE)
+			_text(fields[k],Vector2(columns[k],y),25,tint,bold,1.)
+		previous = stamp
+
+func _bend_cue(turn: Vector2i) -> void:
+	var center := Vector2(size.x-193.,468.)
+	_slab(center.x-108.,center.y-29.,207.,58.,10.,Color("091423e6"))
+	var sign_x := turn.x
+	var at := center+Vector2(-66.,0.)
+	for i in 2:
+		draw_polyline(PackedVector2Array([at+Vector2(-6*sign_x,-14),at+Vector2(6*sign_x,0),at+Vector2(-6*sign_x,14)]),ACCENT,6.,true)
+		at.x += 15.
+	var label := "%d m"%turn.y if turn.y>0 else ("右急弯" if sign_x>0 else "左急弯")
+	_text(label,center+Vector2(31.,10.),29,WHITE,bold,.5)
+
+func _combat(mid: float, y: float) -> void:
+	var opponent := race.grid[race.target]
+	var tag: String = "巡警" if race.target==race.count else Tour.RIDERS[race.target]
+	_slab(mid-178.,y-88.,350.,48.,8.,Color("091423e0"))
+	_bar(Vector2(mid-144.,y-54.),tag,opponent.hp*.01,RED)
+	var side := 1. if opponent.x>race.hero.x else -1.
+	var point := Vector2(mid+side*192.,y-64.)
+	draw_colored_polygon(PackedVector2Array([point+Vector2(17.*side,0.),point+Vector2(-side*2.,-13.),point+Vector2(-side*2.,13.)]),ACCENT)
+	var buttons := ["X   出拳","Y   反手","A   踢腿"] if using_pad else ["J   出拳","空格   反手","回车   踢腿"]
+	for kind in 3:
+		var center := mid+164.*(kind-1)
+		var ready := race.can_target(kind)
+		var queued := race.queued_strike==kind
+		_slab(center-80.,y-30.,153.,45.,8.,ACCENT if queued else Color("091423de"))
+		var color := INK if queued else (WHITE if ready else Color("8795a9"))
+		_text(buttons[kind],Vector2(center,y),24,color,bold,.5)
+		if ready and not queued:
+			_slab(center-82.,y+12.,153.,3.,1.,ACCENT)
 
 func _hud() -> void:
 	var r := race
@@ -333,9 +488,23 @@ func _hud() -> void:
 	draw_texture_rect(_shade,Rect2(0.,0.,size.x,235.),false)
 	draw_texture_rect(_lower,Rect2(0.,size.y-285.,size.x,285.),false)
 	_slab(55.,51.,8.,68.,11.,ACCENT)
-	_text("%02d"%r.place,Vector2(87.,119.),90,WHITE,numbers,0.,5)
-	_text("/ %02d"%r.count,Vector2(194.,116.),39,FAINT,numbers,0.,4)
+	if r.trial:
+		_text("单人计时",Vector2(87.,111.),53,WHITE,bold,0.,4)
+		if r.trial.best>0.:
+			_text("最佳   "+Tour.time_text(r.trial.best),Vector2(87.,53.),26,MINT,bold,0.,3)
+	else:
+		_text("%02d"%r.place,Vector2(87.,119.),90,WHITE,numbers,0.,5)
+		_text("/ %02d"%r.count,Vector2(194.,116.),39,FAINT,numbers,0.,4)
 	_text(Tour.TRACKS[r.track],Vector2(74.,161.),26,WHITE,bold,0.,3)
+	if show_fps:
+		_text("%d FPS    /    3D  %d%%"%[Engine.get_frames_per_second(),roundi(get_window().scaling_3d_scale*100.)],Vector2(75.,202.),26,MINT,numbers,0.,3)
+	if r.elapsed>0. and r.elapsed<r.split_until and r.outcome=="":
+		var pos := Vector2(74.,253. if show_fps else 216.)
+		var difference := roundi(absf(r.split_gap)*100.)
+		var text := "与最佳持平" if difference==0 else ("比最佳快" if r.split_gap<0. else "比最佳慢")+"  %.2f 秒"%(difference*.01)
+		var color := MINT if r.split_gap<=0. else ACCENT
+		_slab(61.,pos.y-35.,320.,49.,9.,Color("0b1424dc"))
+		_text(text,pos,26,color,bold)
 	if _lead>0. and _gain>0:
 		_text("↑ %d"%_gain,Vector2(295.,95.+_lead*25.),32,MINT,bold,0.,3)
 	_text(Tour.time_text(r.elapsed) if r.elapsed>0. else "00:00.00",Vector2(size.x-60.,102.),54,WHITE,numbers,1.,4)
@@ -344,7 +513,17 @@ func _hud() -> void:
 	_slab(mid-255.,62.,510.*a.z/r.length_m,9.,3.,ACCENT)
 	for i in range(1,r.count):
 		draw_circle(Vector2(mid-255.+510.*minf(1.,r.grid[i].z/r.length_m),66.),6.,WHITE)
+	if r.trial and r.trial.available() and r.trial.enabled:
+		draw_circle(Vector2(mid-255.+510.*r.trial.position.y/r.length_m,66.),8.,MINT)
+		if r.elapsed>.78 and r.outcome=="":
+			var gap := roundi(a.z-r.trial.position.y)
+			var gap_text := "与影子车手并排" if gap==0 else ("领先影子车手" if gap>0 else "落后影子车手")+"  %d 米"%absi(gap)
+			_text(gap_text,Vector2(mid,120.),28,MINT if gap>=0 else ACCENT,bold,.5,3)
 	draw_circle(Vector2(mid-255.+510.*a.z/r.length_m,66.),10.,ACCENT)
+	if profile.map_enabled:
+		navigation.draw(self,_ride.road,r)
+		if navigation.turn.x!=0:
+			_bend_cue(navigation.turn)
 	if r.chase:
 		_slab(mid-209.,94.,413.,55.,11.,Color("091225dd"))
 		for i in 2:
@@ -363,12 +542,16 @@ func _hud() -> void:
 		_text("冲线" if r.outcome=="finish" else "车辆损毁",Vector2(mid,size.y*.35),94,ACCENT,bold,.5,7)
 	elif r.elapsed<.78:
 		_text(str(ceili(-r.elapsed)) if r.elapsed<0. else "出发",Vector2(mid,size.y*.37),142,ACCENT,bold,.5,9)
-		_text("按住 W 加速     ·     A / D 转向     ·     Shift 使用氮气",Vector2(mid,y-16.),29,WHITE,bold,.5,4)
+		var controls := "按住 RT 加速     ·     左摇杆转向     ·     RB 使用氮气" if using_pad else "按住 W 加速     ·     A / D 转向     ·     Shift 使用氮气"
+		if profile.auto_gas:
+			controls = "自动加速     ·     LT 刹车     ·     RB 使用氮气" if using_pad else "自动加速     ·     S 刹车     ·     Shift 使用氮气"
+		_text(controls,Vector2(mid,y-16.),29,WHITE,bold,.5,4)
 	elif r.notice>0.:
 		_text(r.banner,Vector2(mid,size.y*.26),43,ACCENT,bold,.5,5)
 	elif absf(a.x)>r.width:
 		_text("驶回路面",Vector2(mid,size.y*.26),34,ACCENT,bold,.5,4)
-	if r.target>=0 and r.elapsed>=.78:
-		var name_tag: String = "巡警" if r.target==r.count else Tour.RIDERS[r.target]
-		_bar(Vector2(mid-144.,y-54.),name_tag,r.grid[r.target].hp*.01,RED)
-		_text("J   出拳        空格   反手        回车   踢腿",Vector2(mid,y),25,WHITE,bold,.5,3)
+	if r.trial and r.trial.available() and r.elapsed>=.78 and r.outcome=="":
+		var key := "X" if using_pad else "J"
+		_text(key+("  隐藏影子车手" if r.trial.enabled else "  显示影子车手"),Vector2(mid,y-16.),25,FAINT,bold,.5,3)
+	if r.target>=0 and r.elapsed>=.78 and r.outcome=="":
+		_combat(mid,y)

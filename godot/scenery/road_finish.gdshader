@@ -5,6 +5,7 @@ render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 // UV stores roughness and metallic. Color alpha controls the lens brightness.
 instance uniform float wheel_travel = 0.0;
 instance uniform float braking = 0.0;
+uniform bool night;
 // Pitch, roll, front steering angle and 1 + speed in metres per second.
 // Non-vehicle props leave this uniform at zero.
 instance uniform vec4 car_motion = vec4(0.0);
@@ -95,12 +96,13 @@ void fragment() {
 	} else if (UV.y < -1.5) {
 		float detail = 1.0-smoothstep(0.006,0.029,length(fwidth(local)));
 		float lens = 0.85+detail*0.15*sin(local.y*299.0)*sin(local.x*207.0);
-		EMISSION = pigment*lens*(COLOR.a*4.0+braking*3.92);
+		EMISSION = pigment*lens*(COLOR.a*4.0+braking*3.92+(night ? 2.26 : 0.));
 		EMISSION += vec3(0.148,0.016,0.003)*braking*pow(max(0.0,dot(NORMAL,VIEW)),4.);
 	} else if (car_motion.w>0.0) {
 		if (UV.x<0.13 && COLOR.a>0.06 && local.z<-1.0) {
 			float ribs = 0.17*cos(local.x*263.0)*(1.0-smoothstep(0.006,0.021,fwidth(local.x)));
 			EMISSION *= 0.59+ribs+0.83*pow(max(0.0,dot(NORMAL,VIEW)),9.0);
+			if (night) EMISSION *= 3.5;
 		} else if (abs(UV.x-0.235)<0.003) {
 			float sill = smoothstep(0.12,0.72,local.y);
 			ALBEDO *= 0.74+0.26*sill;

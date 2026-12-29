@@ -196,32 +196,7 @@ func build(type: String, v: int, solid: Geometry) -> void:
 			paint = Color("11151c")
 			roof += 0.038
 		"pickup":
-			width = 1.0
-			nose = -2.66
-			tail = 2.66
-			wheel_front = -1.78
-			wheel_back = 1.55
-			radius = 0.39
-			waist = 1.14
-			roof = 1.79
-			windscreen = -1.41
-			rear_glass = 0.29
-			roof_front = -0.81
-			roof_end = 0.21
 			chrome_bumper = true
-		"van":
-			width = 1.004
-			nose = -2.61
-			tail = 2.62
-			wheel_front = -1.86
-			wheel_back = 1.37
-			radius = 0.36
-			waist = 1.11
-			roof = 2.014
-			windscreen = -2.03
-			rear_glass = 2.52
-			roof_front = -1.48
-			roof_end = 2.46
 		"truck":
 			width = 1.045
 			nose = -3.33

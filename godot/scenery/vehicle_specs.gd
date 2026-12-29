@@ -4,6 +4,7 @@ extends RefCounted
 # In the supplied CARS/*.CAR archives, the first five G/C frames face along
 # the main road, and the S/X frames are for the cross street. Keep even the
 # last entry that SpawnTrafficVehicle excludes from its random selection.
+const TRAFFIC_TYPES := 5
 const COURSE_ART := [
 	["hatch","taxi","small","fastback","sport_sedan",
 	 "notchback","rotary","police","wedge","green_liftback","taxi","compact"],
@@ -36,11 +37,11 @@ const MODELS := {
 	"convertible": ["convertible","87272b"], # MUSTX
 }
 
-# Approximate 3D envelopes in metres, derived from the multi-angle and
-# lateral sprite proportions. Native collision extents are direction-based
-# in TRAFFIC.C and are deliberately left untouched.
+# Shared body dimensions in metres for the standalone race and mesh builder.
 # half width, half length, axle Zs, radius, waist, roof, glass Zs, roof Zs
 const PROFILES := {
+	"pickup":      [1.,2.66,-1.78,1.55,.39,1.14,1.79,-1.41,.29,-.81,.21],
+	"van":         [1.004,2.615,-1.86,1.37,.36,1.11,2.014,-2.03,2.52,-1.48,2.46],
 	"hatch":       [0.837,1.858,-1.158,1.141,0.289,0.881,1.417,-0.91,1.76,-0.316,1.36],
 	"taxi":        [0.974,2.448,-1.554,1.42,0.348,0.962,1.471,-1.077,1.627,-0.441,0.98],
 	"small":       [0.823,2.039,-1.207,1.201,0.284,0.871,1.397,-0.869,1.389,-0.209,0.875],
@@ -60,3 +61,8 @@ static func kind(course: int, art: int) -> String:
 	if course<0 or course>=COURSE_ART.size() or art<0 or art>=COURSE_ART[course].size():
 		return "sedan"
 	return COURSE_ART[course][art]
+
+static func half_size(course: int, art: int) -> Vector2:
+	var spec: Array = MODELS[kind(course,art)]
+	var shape: Array = PROFILES[spec[0]]
+	return Vector2(shape[0],shape[1])

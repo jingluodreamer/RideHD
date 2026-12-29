@@ -7,6 +7,7 @@ uniform sampler2D grass : source_color, repeat_enable, filter_linear_mipmap;
 uniform sampler2D rock : source_color, repeat_enable, filter_linear_mipmap;
 uniform float hilliness = 1.;
 uniform bool coast;
+uniform int climate;
 varying vec2 ground_uv;
 varying float elevation;
 varying float track_distance;
@@ -27,6 +28,7 @@ float hillside(vec2 p, float d, float inland) {
 	float rise = skirt+lift+mountain-(2.+6.8*ravine)*smoothstep(36.,164.,d);
 	// Beyond a spline endpoint the nearest point stays fixed. Taper the
 	// terrain there instead of stretching one cell from ridge to seabed.
+	if (climate==1 || climate==7 || (climate==5 && inland<0.)) rise = min(rise,-4.);
 	if (coast) rise = mix(-68.,rise,smoothstep(0.,max(.5,.61*d),inland));
 	return rise;
 }
@@ -94,7 +96,34 @@ void fragment() {
 	soil *= .69+.7*herbs+.38*shade;
 	float warm = smoothstep(.66,.96,field_color.r)*(coast?.21:1.);
 	vec3 air = mix(vec3(.31,.405,.482),vec3(.50,.435,.35),warm);
+	if (climate == 3) {
+		soil = mix(gravel,field_color*(.74+.37*herbs),smoothstep(.4,.76,n.y+shade*.12));
+		air = vec3(.55,.68,.8);
+	} else if (climate == 4) {
+		soil = field_color*(.36+.49*herbs+.32*shade)*mix(1.,.61,steep);
+		air = vec3(.78,.47,.28);
+	} else if (climate == 1 || climate == 2 || climate==5) {
+		if (climate!=2) soil = vec3(.014,.035,.068)*(.37+shade);
+		air = climate!=2 ? vec3(.015,.028,.069) : vec3(.32,.094,.15);
+	}
+	if (climate==10) {
+		soil = gravel*vec3(.15,.18,.26);
+		air = vec3(.018,.064,.139);
+	} else if (climate==7) {
+		soil = vec3(.027,.04,.06);
+		air = vec3(.067,.101,.16);
+	} else if (climate==8) {
+		soil = vec3(.79,.55,.29)*(.68+shade);
+		air = vec3(.79,.42,.19);
+	} else if (climate==9) {
+		soil *= vec3(1.8,.73,.56);
+		air = vec3(.59,.38,.25);
+	}
 	float haze = 1.-exp(-.00215*length(VERTEX));
+	if (climate==6) {
+		air = vec3(.295,.476,.45);
+		haze = 1.-exp(-.0083*length(VERTEX));
+	}
 	ALBEDO = soil*(1.-haze);
 	EMISSION = air*haze;
 	vec3 detail = vec3(herbs-.31,.0,thicket-.39)*.81;

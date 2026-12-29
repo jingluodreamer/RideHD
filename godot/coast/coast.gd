@@ -10,6 +10,7 @@ var _water := ShaderMaterial.new()
 var _time := 0.
 var _rock := ShaderMaterial.new()
 var _cliff: MeshInstance3D
+var _coast_indices := PackedInt32Array()
 var _reefs: MultiMeshInstance3D
 var _rng := RandomNumberGenerator.new()
 var _locations: Array[Transform3D] = []
@@ -169,7 +170,6 @@ func _outcrops(edge: Transform3D, n: int) -> void:
 func _shoreline(edges: Array[Transform3D], widths: PackedFloat32Array, first: int) -> void:
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
-	var indices := PackedInt32Array()
 	var soil := PackedVector2Array()
 	# Continue the existing shoulder beyond its outermost solid surface.
 	var wall := PackedVector2Array([Vector2(3.72,-.077),Vector2(4.16,-.09),
@@ -178,6 +178,12 @@ func _shoreline(edges: Array[Transform3D], widths: PackedFloat32Array, first: in
 		Vector2(10.3,-3.13),Vector2(12.1,-6.64),Vector2(14.2,-10.),
 		Vector2(16.6,-18.),Vector2(18.3,-32.),Vector2(18.7,-68.)])
 	var columns := wall.size()
+	if _coast_indices.size()!=(edges.size()-1)*(columns-1)*6:
+		_coast_indices.clear()
+		for i in range(1,edges.size()):
+			for c in range(1,columns):
+				var j := i*columns+c
+				_coast_indices.append_array(PackedInt32Array([j-columns-1,j-columns,j,j-columns-1,j,j-1]))
 	for i in edges.size():
 		var edge := edges[i]
 		_rng.seed = (first+i)*4673
@@ -193,14 +199,11 @@ func _shoreline(edges: Array[Transform3D], widths: PackedFloat32Array, first: in
 			soil.append(Vector2(1. if c<2 else 0.,0.))
 			vertices.append(edge.origin-edge.basis.x*p.x+Vector3.UP*p.y)
 			normals.append(-edge.basis.x)
-			if c and i:
-				var j := i*columns+c
-				indices.append_array(PackedInt32Array([j-columns-1,j-columns,j,j-columns-1,j,j-1]))
 	var data := []
 	data.resize(Mesh.ARRAY_MAX)
 	data[Mesh.ARRAY_VERTEX] = vertices
 	data[Mesh.ARRAY_NORMAL] = normals
-	data[Mesh.ARRAY_INDEX] = indices
+	data[Mesh.ARRAY_INDEX] = _coast_indices
 	data[Mesh.ARRAY_TEX_UV] = soil
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,data)

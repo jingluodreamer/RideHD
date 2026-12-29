@@ -13,9 +13,24 @@ uniform vec3 field_color : source_color = vec3(1.0,0.92,0.72);
 uniform float finish_z = -999.0;
 uniform float start_z = 253.0;
 uniform float lane_width = 3.85;
+uniform int climate;
 uniform bool urban;
 uniform bool coastal;
 uniform bool forest;
+uniform sampler2D record_path : filter_nearest, repeat_disable;
+uniform int record_size;
+varying vec2 recorded_lane;
+
+void vertex() {
+	recorded_lane = vec2(0.);
+	if (record_size>0) {
+		int i = int(round(UV.y/4.88))-50;
+		if (i>=0 && i<=record_size) {
+			float sample_x = texelFetch(record_path,ivec2(min(i,record_size-1),0),0).r*255.;
+			recorded_lane = vec2((sample_x-128.)/14.,step(.5,sample_x));
+		}
+	}
+}
 
 float line(float offset, float half_width, float aa) {
 	return 1.0 - smoothstep(max(0.0,half_width-aa),half_width+aa,abs(offset));
@@ -114,6 +129,66 @@ void fragment() {
 		vec3 stone = vec3(.46,.42,.37)*(0.49+0.71*wear-0.47*joint);
 		dirt = mix(dirt,stone,curb);
 		dirt *= 1.0-line(outer-.27,.018,edge_aa)*.68;
+	}
+	if (climate == 3 || climate == 4) {
+		float cover = smoothstep(-.16,.2,-edge+(fleck-.5)*.62);
+		vec3 dust = field_color * (.65+.24*wear+.42*off.r);
+		if (climate==4) {
+			float ripple = sin(.36*z+7.1*x+off.g*4.+2.1*sin(z*.41));
+			dust *= (.82+.11*ripple+.25*grass.g+.14*off.b);
+		}
+		dirt = mix(dirt,dust,cover);
+		road = mix(road,dust,.63*cover);
+	} else if (climate == 1 || climate == 2 || climate == 5 || climate == 7) {
+		// Long broken strips of colour in the damp wheel tracks.
+		float stripe = sin(1.68*x+grain.x*1.7+fleck*2.3+sin(z*.91)*.24);
+		float pool = smoothstep(.18,.95,stripe)*smoothstep(.49,.96,wear);
+		pool *= .18+1.36*texture(roughness_tex,vec2(.082*x,.73*z)).r;
+		vec3 neon = climate!=2 ? mix(vec3(.98,.04,.34),vec3(.03,.57,1.),step(0.,x))
+							: mix(vec3(.95,.28,.032),vec3(.74,.05,.35),step(0.,x));
+		if (climate==7) neon = mix(vec3(.82,.32,.066),vec3(.32,.57,.75),step(0.,x));
+		float lamp = .18+.82*pow(.5+.5*sin(z*.268+sign(x)),3.);
+		float spill = smoothstep(.9,6.9,ax)*smoothstep(-.42,.32,edge);
+		EMISSION = neon * lamp * spill * (.012+.21*pool) * (climate!=2 ? 1. : .51);
+		rough = mix(rough,climate!=2 ? .22 : .41,.51+.39*pool);
+		if (climate!=2) {
+			road *= vec3(.58,.65,.81);
+			EMISSION += vec3(.24,.35,.50)*paint*.34;
+		}
+	}
+	if (climate==10) {
+		dirt = mix(off*vec3(.34,.41,.52),vec3(.48,.58,.76),smoothstep(.41,.79,grass.g)*.38);
+		EMISSION += paint * vec3(.11,.19,.27);
+	} else if (climate==9) {
+		dirt *= vec3(1.43,.85,.48);
+	}
+	// The two bridge spans run across the bay. Ripples break the
+	// reflections up laterally while the bridge edge stays in focus.
+	if ((climate==1 || climate==7 || (climate==5 && x<0.)) && edge < -2.3) {
+		float bay = mod(z/4.88-50.,420.);
+		float depth = climate==5 ? 4. : max(min(bay-85.,151.-bay),min(bay-329.,378.-bay));
+		if (climate==7) {
+			float river = mod(z/4.88-50.,298.);
+			depth = min(river-64.,130.-river);
+		}
+		if (climate==1 && x<0.) depth = max(depth,min(bay-183.,259.-bay));
+		float mask = smoothstep(.0,3.,depth)*smoothstep(2.3,2.7,-edge);
+		float ripples = texture(grit,vec2(x*.14,z*.46)).r;
+		float lamp = pow(max(.0,cos(z*.28+1.84*ripples)),4.);
+		vec3 glint = mix(vec3(.052,.31,.58),vec3(.39,.043,.18),.5+.5*sin(z*.13));
+		if (climate==7) glint = vec3(.27,.15,.07);
+		EMISSION += mask*(vec3(.003,.019,.046)+glint*lamp*ripples*.87);
+		dirt *= 1.-mask*.94;
+	}
+	if (record_size>0) {
+		float dx_path = abs(x-recorded_lane.x);
+		float mask = smoothstep(.995,1.,recorded_lane.y)*(1.-smoothstep(57.,106.,-VERTEX.z));
+		mask *= step(z,finish_z)*smoothstep(.1,.7,d);
+		float shaft = line(dx_path,.066,aa)*.61;
+		float arrow = line(mod(z+dx_path*1.78,12.2)-5.,.21,za)*(1.-smoothstep(.22,.31,dx_path));
+		float guide = mask*max(shaft,arrow);
+		road = mix(road,vec3(.014,.52,.43),guide);
+		EMISSION += vec3(.021,1.18,.91)*guide;
 	}
 	float roadside = smoothstep(-.025,.045,max(-edge,-edge+(fleck-.85)*.18));
 	ALBEDO = mix(road,dirt,roadside);

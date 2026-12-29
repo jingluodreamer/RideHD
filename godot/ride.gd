@@ -11,12 +11,14 @@ const Verge := preload("res://scenery/verge.gd")
 const Structures := preload("res://scenery/structures.gd")
 const Horizon := preload("res://course/horizon.gd")
 const Racer := preload("res://racer.gd")
+const Tour := preload("res://tour.gd")
 const Core := preload("res://core.gd")
 const Arrest := preload("res://rider/arrest.gd")
 const BUSTED := 4
 var arrest: Arrest
 var road := Road.new()
 var sky := Light.new()
+var weather := preload("course/precipitation.gd").new()
 var roadside := Scenery.new()
 var structures := Structures.new()
 var verge := Verge.new()
@@ -32,6 +34,9 @@ var data := PackedInt32Array()
 var mounted := false
 var clock := 0.
 var menu := false
+var wide_view := false
+var steady_view := false
+var _distance_mix := 0.
 var _camera_lane := 0.
 var _camera_roll := 0.
 var _camera_pitch := 0.
@@ -42,12 +47,13 @@ var _tumble_view := 0.
 var grid_view := 0.
 var _grid_side := 1.
 var _serial := -1
-var _fresh := false
+var _warmup := Thread.new()
 var _bike_packets: Dictionary[int,PackedInt32Array] = {}
 var _object_packets: Array[PackedInt32Array] = []
 
 func _init() -> void:
 	add_child(sky)
+	add_child(weather)
 	add_child(road)
 	add_child(roadside)
 	add_child(structures)
@@ -59,7 +65,15 @@ func _init() -> void:
 	camera_focus.dof_blur_far_transition = 12.
 	camera_focus.dof_blur_amount = .14
 
-func _select(index: int) -> void:
+func _enter_tree() -> void:
+	_warmup.start(Racer.build_field)
+
+func _exit_tree() -> void:
+	roadside.catalog.finish_traffic()
+	if _warmup.is_started():
+		_warmup.wait_to_finish()
+
+func _select(index: int, route: int) -> void:
 	if arrest:
 		arrest.hide()
 		arrest.queue_free()
@@ -82,9 +96,12 @@ func _select(index: int) -> void:
 			outside.show()
 	course = index
 	verge.sightline(Vector3.ZERO,Vector3.ZERO,false)
-	road.configure(index)
-	sky.select(index)
-	hills.select(index)
+	road.configure(index,route)
+	sky.select(index,route)
+	weather.select(route)
+	hills.select(index,route)
+	roadside.catalog.climate(route)
+	verge.visible = route not in [Tour.MOROCCO,Tour.DUNHUANG,Tour.ICELAND]
 	coast.visible = index==4
 	mounted = false
 	_chase_yaw = 0.
@@ -94,9 +111,13 @@ func _select(index: int) -> void:
 	clock = 0.
 
 func receive(words: PackedInt32Array) -> void:
+	if _warmup.is_started():
+		Racer.install_field(_warmup.wait_to_finish())
 	var start := Core.HEADER + words[20]*Core.BIKE + words[21]*Core.OBJECT
-	if course != words[2] or menu or _serial>words[1] or (arrest and words[6]!=BUSTED):
-		_select(words[2])
+	if course != words[2] or road.route!=words[23] or menu or _serial>words[1] or (arrest and words[6]!=BUSTED):
+		_select(words[2],words[23])
+		if words[23]!=Tour.SPRINT:
+			roadside.catalog.prepare_traffic(course)
 	if exhibition:
 		exhibition.hide()
 	if menu:
@@ -130,6 +151,9 @@ func receive(words: PackedInt32Array) -> void:
 			add_child(actor)
 			riders[row[0]] = actor
 			actor.setup(row[0],bool(row[1]),bool(row[2]),character)
+			actor.lights(Tour.night(road.route))
+			if row[0]==Core.GHOST:
+				actor.make_ghost()
 		if row[1]:
 			player = actor
 			boosting = (row[20] & 0x20) != 0
@@ -142,7 +166,6 @@ func receive(words: PackedInt32Array) -> void:
 			row[6] = roundi(road.project_lane(row[5],row[6]/256.)*256.)
 		_object_packets.append(row)
 		n += Core.OBJECT
-	_fresh = true
 
 func tick(delta: float) -> void:
 	if not player or menu or data.is_empty():
@@ -152,28 +175,30 @@ func tick(delta: float) -> void:
 		sky.exposure(0.,Vector3.ZERO)
 		return
 	clock += dt
+	if road.route in [Tour.VEGAS,Tour.AEGEAN,Tour.CHONGQING,Tour.ICELAND,Tour.RIO]:
+		roadside.landmarks.tick(clock)
 	if data[6] == BUSTED:
 		_show_arrest(dt)
 		return
-	if _fresh:
-		_look_targets()
+	_look_targets()
 	for index in _bike_packets:
 		var r := riders[index]
 		var pkt := _bike_packets[index]
-		r.visible = r.hero or (absf(pkt[5]/256.)<3400. and pkt[4]>=road.first+256 and pkt[4]<=road.first+(road.tiles.size()-2)*256)
-		if r.visible and (r.hero or _fresh or absf(r.z-player.z) < 3800.):
+		r.visible = r.hero or (absf(pkt[5]/256.)<3400. and pkt[4]>=data[Core.HEADER+4]-1150 and pkt[4]<=road.first+(road.tiles.size()-2)*256)
+		if r.visible:
 			r.advance(dt,clock,road,pkt)
 	_aim(dt)
 	if course == 4:
 		coast.tick(dt,player.frame)
 	_update_objects(dt)
 	mounted = true
-	_fresh = false
 
 func _show_arrest(dt: float) -> void:
 	if not arrest:
+		weather.hide()
 		arrest = Arrest.new()
 		add_child(arrest)
+		sky.beam(player.frame,false)
 		arrest.begin(road,_bike_packets[player.slot],data[1],player.identity)
 		sky.exposure(0.,Vector3.ZERO)
 		sky.camera.attributes = camera_focus
@@ -187,7 +212,6 @@ func _show_arrest(dt: float) -> void:
 	if course == 4:
 		coast.tick(dt,arrest.transform)
 	mounted = true
-	_fresh = false
 
 # Project the nearest passing rider and the starter into the rider's own
 # left/right field. A glance is visual only and cannot select an attack target.
@@ -196,7 +220,8 @@ func _look_targets() -> void:
 	var closest := 14.
 	player.glance = 0.
 	player.rival_offset = Vector3.ZERO
-	for actor in riders.values():
+	for slot in riders:
+		var actor := riders[slot]
 		if actor != player:
 			actor.glance = 0.
 			actor.rival_offset = Vector3.ZERO
@@ -215,7 +240,7 @@ func _look_targets() -> void:
 				break
 	for index in _bike_packets:
 		var other := riders[index]
-		if other == player:
+		if other == player or index==Core.GHOST:
 			continue
 		var bike := _bike_packets[index]
 		if bike[17] or data[4]>0:
@@ -231,6 +256,8 @@ func _look_targets() -> void:
 		other.rival_offset = Vector3(-x,-rise,z)
 		# Never redirect a punch across the bike. The native sequence owns
 		# handedness even if a second opponent passes closer on the other side.
+		if road.route>=0 and hero[33]>0 and hero[33]!=index+1:
+			continue
 		if hero[26]>=10 and hero[26]<=27 and (hero[26]%2==1)!=(x>0.):
 			continue
 		if distance < closest:
@@ -243,10 +270,10 @@ func _aim(dt: float) -> void:
 	var z := player.rider_z
 	var lane := player.rider_lane
 	var speed := absf(player.speed)
-	var fast := smoothstep(4.,59.,speed)
+	var fast := .78 if steady_view else smoothstep(4.,59.,speed)
 	var catch := 1.-exp(-dt*12.) if mounted else 1.
 	_camera_lane = lerpf(_camera_lane,lane,catch)
-	_camera_roll = lerpf(_camera_roll,-player.lean*.054,1.-exp(-dt*4.5))
+	_camera_roll = lerpf(_camera_roll,0. if steady_view else -player.lean*.054,1.-exp(-dt*4.5))
 	_on_foot = lerpf(_on_foot,0. if player.mode==0 else 1.,1.-exp(-dt*8.))
 	# Keep the tumbling body in view. Ease back out to reveal the bike
 	# as the rider braces to get up and starts steering on foot.
@@ -259,7 +286,8 @@ func _aim(dt: float) -> void:
 	# a little behind the outer shoulder and retain the long view on foot.
 	var chase := (1.-grid_view)*(1.-_on_foot)
 	var distance := 4.38+.55*_on_foot+.29*fast+.23*float(player.state.get("wheelie",0.))-.88*grid_view
-	distance -= chase*(.47+.33*fast)
+	_distance_mix = lerpf(_distance_mix,1. if wide_view else 0.,1.-exp(-dt*6.)) if mounted else float(wide_view)
+	distance += chase*(1.32*_distance_mix-.47-.33*fast)
 	# Leave room beside the bike for the starter on a narrower display.
 	if grid_view>0.:
 		var ratio := get_viewport().get_visible_rect().size.aspect()
@@ -270,6 +298,7 @@ func _aim(dt: float) -> void:
 	var smooth_grade := (head.origin.y-behind.origin.y)/(Road.STEP*2.)
 	_camera_pitch = lerpf(_camera_pitch,atan(smooth_grade),catch)
 	var camera_height := 1.88+.23*fast+_on_foot*.76-.70*grid_view-chase*(.17+.13*fast)
+	camera_height += chase*_distance_mix*.61
 	var a := current.basis.get_euler().y
 	var to_bike := player.frame.origin-player.body.origin
 	if player.mode in [2,3] and to_bike.length_squared()>3.24:
@@ -279,7 +308,7 @@ func _aim(dt: float) -> void:
 		_chase_yaw = lerp_angle(_chase_yaw,0.,1.-exp(-dt*5.5))
 	_chase_yaw = wrapf(_chase_yaw,-PI,PI)
 	var stable := Basis(Vector3.UP,a+_chase_yaw)*Basis(Vector3.RIGHT,_camera_pitch*cos(_chase_yaw))
-	var shake := player.hit*.07+fast*.004
+	var shake := 0. if steady_view else player.hit*.07+fast*.004
 	var clearance := player.body.origin.y-current.origin.y
 	var center := current.origin.lerp(player.body.origin,_on_foot)
 	var airborne := clearance*(1.-_on_foot)
@@ -294,12 +323,14 @@ func _aim(dt: float) -> void:
 	target += stable*Vector3(-.22*offset,-.41,.59)*tumble
 	cam.look_at(target,Vector3.UP)
 	cam.rotate_object_local(Vector3.BACK,_camera_roll)
-	_camera_fov = lerpf(_camera_fov,48.+fast*8.6+(3.5 if boosting else 0.),1.-exp(-dt*4.))
+	_camera_fov = lerpf(_camera_fov,48.+chase*_distance_mix*3.+fast*8.6+(3.5 if boosting and not steady_view else 0.),1.-exp(-dt*4.))
 	cam.fov = _camera_fov
 	if course in [2,3]:
 		var focus := player.body.origin+Vector3.UP*lerpf(.93,.38,tumble)
 		verge.sightline(cam.position,focus,player.mode!=0 or player.state.get("offroad",false))
+	sky.beam(player.frame,player.mode==0)
 	sky.exposure(speed if player.mode==0 else 0., -player.frame.basis.z)
+	weather.update(road,cam,clock,-player.frame.basis.z*speed)
 	hills.position = current.origin
 
 # During a crash the rider may land beyond the car, or the chase camera
@@ -340,10 +371,7 @@ func _update_objects(dt: float) -> void:
 				traffic[id] = node
 			var basis: Transform3D = node.traffic_pose(road,row,dt)
 			basis.origin.y += road.branch_rise(row[5],row[6]/256.)
-			if node.visible and node.position.distance_squared_to(basis.origin)<25.:
-				node.transform = node.transform.interpolate_with(basis,1.-exp(-dt*39.))
-			else:
-				node.transform = basis
+			node.transform = basis
 			node.set_traffic_state(bool(row[4]),row[9])
 			_sightline(node,dt)
 			seen[id] = true
@@ -401,7 +429,7 @@ var _gesture := ""
 var _view_timer := 0.
 var _garage_pose := Transform3D.IDENTITY
 
-func showroom(screen: int, choice: int, model: int, character: int) -> void:
+func showroom(screen: int, choice: int, model: int, character: int, route := -1) -> void:
 	var index := choice if screen in [10,27] and choice < 5 else 2
 	if screen in [15,16,20,21,22,23,24,25]:
 		index = 0
@@ -409,6 +437,7 @@ func showroom(screen: int, choice: int, model: int, character: int) -> void:
 		index = 3
 	elif screen>=28 and not data.is_empty():
 		index = data[2]
+		route = data[23]
 	if exhibition == null or exhibition.identity != character:
 		if exhibition:
 			exhibition.hide()
@@ -424,10 +453,11 @@ func showroom(screen: int, choice: int, model: int, character: int) -> void:
 	_display_bike = screen in [20,21,22,23,24]
 	_display_person = screen in [14,15,16,25] or screen>=28
 	_gesture = {28:"lost",29:"busted",30:"win",31:"lost",32:"win"}.get(screen,"")
+	exhibition.lights(Tour.night(route))
 	exhibition.rider.visible = not _display_bike
 	exhibition.show()
-	if not menu or course != index or last_bay != _display_bike:
-		_select(index)
+	if not menu or course != index or road.route!=route or last_bay != _display_bike:
+		_select(index,route)
 		if _display_bike:
 			for outside in [road,roadside,structures,verge,hills]:
 				outside.hide()
@@ -445,34 +475,51 @@ func showroom(screen: int, choice: int, model: int, character: int) -> void:
 	preview(0.)
 
 func _preview_route(index: int) -> void:
+	# Show the actual tunnel approach in the mountain preview so its
+	# materials can be prepared before the timed run.
+	var offset := 0
+	if index==1 and road.route>=0:
+		while offset<160 and not Tour.tunnel(road.route,offset+6):
+			offset += 1
 	var strips := PackedInt32Array()
-	strips.resize(85*Road.STRIDE)
-	for i in 85:
+	strips.resize(Core.SECTIONS*Road.STRIDE)
+	for i in Core.SECTIONS:
 		var p := i*Road.STRIDE
 		var half := 500 if index == 0 else 250
-		strips[p] = (i+38)*256
-		strips[p+1] = int(-sin((i+6)*.075)*6.)
-		strips[p+2] = int(cos((i-5)*.062)*9.)
+		var section := i+offset-12
+		strips[p] = Road.TRACK_START+section*256
+		if road.route>=0:
+			strips[p+1] = Tour.bend(road.route,section*Road.STEP)
+			strips[p+2] = Tour.rise(road.route,section*Road.STEP)
+		else:
+			strips[p+1] = int(-sin((i+6)*.075)*6.)
+			strips[p+2] = int(cos((i-5)*.062)*9.)
 		strips[p+5] = -half
 		strips[p+6] = half
 		strips[p+7] = -half-130
 		strips[p+8] = half+130
 		strips[p+11] = 0 if index == 0 else 1
 		strips[p+18] = 1
-	road.update_ring(strips,0,85,0)
+		if index==1 and road.route>=0 and Tour.tunnel(road.route,section):
+			strips[p+11] = 3
+			strips[p+7] = -Tour.TUNNEL_HALF
+			strips[p+8] = Tour.TUNNEL_HALF
+	road.update_ring(strips,0,Core.SECTIONS,0)
 	road.material.set_shader_parameter("start_z",-999.)
 	roadside.populate(road)
 	verge.rebuild(road)
 	structures.rebuild(road,0)
 	if course == 4:
 		coast.rebuild(road)
-	_garage_pose = road.at(Road.TRACK_START,135.)
+	_garage_pose = road.at(Road.TRACK_START+offset*256,135.)
 	hills.position = _garage_pose.origin
 
 func preview(dt: float) -> void:
 	if dt > 0. or mounted:
 		sky.exposure(0.,Vector3.ZERO)
 	_view_timer += dt
+	if road.route in [Tour.VEGAS,Tour.AEGEAN,Tour.CHONGQING,Tour.ICELAND,Tour.RIO]:
+		roadside.landmarks.tick(_view_timer)
 	if course == 4:
 		coast.tick(dt,_garage_pose)
 	var cam := sky.camera
@@ -505,3 +552,4 @@ func preview(dt: float) -> void:
 		aim.y = .427
 	cam.look_at(_garage_pose*(aim-side*framing),Vector3.UP)
 	exhibition.display_pose(_garage_pose,_model,t,dt,_gesture)
+	weather.update(road,cam,_view_timer,Vector3.ZERO)

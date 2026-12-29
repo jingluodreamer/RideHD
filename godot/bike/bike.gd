@@ -44,13 +44,16 @@ func setup(index: int, paint: Color, hero: bool, police: bool, character := 0) -
 			_parts.append(part)
 	_model = -1
 
+func lights(enabled: bool) -> void:
+	_surface.set_shader_parameter("night",enabled)
+
 func _select(variant: int) -> void:
 	var model := Builder.Spec.COP if _police else clampi(variant,0,Builder.Spec.AGGRESSORE)
 	var family := Builder.family_for(model)
 	if not _hero and is_inside_tree():
 		var camera := get_viewport().get_camera_3d()
 		if camera:
-			var limit := 16. if _low else 19.
+			var limit := 12. if _low else 14.5
 			_low = global_position.distance_squared_to(camera.global_position) > limit*limit
 	else:
 		_low = false
